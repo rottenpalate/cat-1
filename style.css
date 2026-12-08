@@ -1,0 +1,25 @@
+#completion_prompt_manager_list li.stc-hidden { display: none !important; }
+
+#completion_prompt_manager_list li.stc-divider {
+    border-left: 3px solid var(--SmartThemeQuoteColor, #888);
+    background: color-mix(in srgb, var(--SmartThemeQuoteColor, #888) 12%, transparent);
+    font-weight: 600;
+}
+
+#completion_prompt_manager_list li.stc-child { margin-left: 10px; }
+
+.stc-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    margin-right: 4px;
+    cursor: pointer;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+}
+.stc-toggle i { transition: transform .15s ease; }
+li.stc-divider:not(.stc-collapsed) .stc-toggle i { transform: rotate(90deg); }
+.stc-count { font-size: .85em; opacity: .7; font-weight: 400; }
+
+.stc-settings .stc-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }

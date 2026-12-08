@@ -1,0 +1,11 @@
+{
+    "display_name": "Prompt Categories",
+    "loading_order": 10,
+    "requires": [],
+    "optional": [],
+    "js": "index.js",
+    "css": "style.css",
+    "author": "Claude",
+    "version": "1.0.0",
+    "auto_update": false
+}
