@@ -4,7 +4,7 @@ Collapsible dropdown groups for the Chat Completion prompt list.
 Visual only: never edits, renames, reorders or toggles prompts.
 
 Any prompt whose name starts with `===` (or ━━━ / --- / ———) becomes a category header.
-Prompts under it, up to the next header, fold inside it. Tap the arrow to open/close.
+Prompts under it, up to the next header, fold inside it. Tap a category title to open/close (the pencil still edits it).
 
 ## Install
 Folder name: `prompt-categories`
@@ -14,4 +14,8 @@ Folder name: `prompt-categories`
 Restart / hard-refresh SillyTavern. Settings are under Extensions > Prompt Categories.
 
 ## Works with
-Mean_Hybrid_v5_9_5_categories_v2.json (headers like `=== ⚙️ 1 Core`).
+Mean_Hybrid_v5_9_5_categories_v3.json (headers like `========= ⚙️ Core =========`) and older `=== ⚙️ 1 Core` headers.
+Header text is shown clean (equals signs hidden); real prompt names are never changed.
+
+## 1.1.0
+Fixed the squashed/broken rows: the arrow and count now live inside the name cell instead of adding a 4th item to SillyTavern's row grid.

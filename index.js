@@ -36,10 +36,29 @@ function dividerRegex() {
     return cachedRe;
 }
 
+function nameEl(li) {
+    return li.querySelector('.completion_prompt_manager_prompt_name');
+}
+
+// The element that holds the visible prompt title (inside the name cell).
+function labelEl(li) {
+    const el = nameEl(li);
+    if (!el) return null;
+    return el.querySelector('a.prompt-manager-inspect-action')
+        || [...el.querySelectorAll('span')].find(n => !n.classList.contains('fa-solid') && n.textContent.trim())
+        || null;
+}
+
 function promptName(li) {
-    const el = li.querySelector('.completion_prompt_manager_prompt_name');
+    if (li.dataset.stcOrig) return li.dataset.stcOrig;
+    const el = nameEl(li);
     if (!el) return '';
     return (el.getAttribute('data-pm-name') || el.textContent || '').trim();
+}
+
+// "========= ⚙️ Core =========" -> "⚙️ Core" (display only)
+function cleanLabel(n) {
+    return n.replace(/^[\s=━—\-]+/u, '').replace(/[\s=━—\-]+$/u, '').trim() || n;
 }
 
 function isCollapsed(key) {
@@ -48,10 +67,13 @@ function isCollapsed(key) {
 }
 
 function clean(list) {
-    list.querySelectorAll('.stc-toggle').forEach(n => n.remove());
+    list.querySelectorAll('.stc-chev, .stc-count').forEach(n => n.remove());
     list.querySelectorAll('li').forEach(li => {
+        const lab = labelEl(li);
+        if (lab && lab.dataset.stcText) { lab.textContent = lab.dataset.stcText; delete lab.dataset.stcText; }
         li.classList.remove('stc-divider', 'stc-child', 'stc-hidden', 'stc-collapsed');
         delete li.dataset.stcKey;
+        delete li.dataset.stcOrig;
     });
 }
 
@@ -76,14 +98,9 @@ function apply() {
                 li.classList.add('stc-divider');
                 li.classList.remove('stc-child', 'stc-hidden');
                 li.dataset.stcKey = name;
+                li.dataset.stcOrig = name;
                 li.classList.toggle('stc-collapsed', isCollapsed(name));
-                if (!li.querySelector('.stc-toggle')) {
-                    const t = document.createElement('span');
-                    t.className = 'stc-toggle';
-                    t.title = 'Show / hide this category';
-                    t.innerHTML = '<i class="fa-solid fa-chevron-right"></i><span class="stc-count"></span>';
-                    li.insertBefore(t, li.querySelector('.completion_prompt_manager_prompt_name') || li.firstChild);
-                }
+                decorate(li, name);
             } else if (current) {
                 current.count++;
                 li.classList.add('stc-child');
@@ -99,9 +116,30 @@ function apply() {
     }
 }
 
+// Everything lives INSIDE the name cell, so SillyTavern's 3-column row grid is untouched.
+function decorate(li, name) {
+    const cell = nameEl(li);
+    if (!cell) return;
+    if (!cell.querySelector('.stc-chev')) {
+        const chev = document.createElement('i');
+        chev.className = 'fa-solid fa-chevron-right stc-chev';
+        cell.insertBefore(chev, cell.firstChild);
+    }
+    if (!cell.querySelector('.stc-count')) {
+        const c = document.createElement('b');
+        c.className = 'stc-count';
+        cell.appendChild(c);
+    }
+    const lab = labelEl(li);
+    if (lab && !lab.dataset.stcText) {
+        lab.dataset.stcText = lab.textContent;
+        lab.textContent = cleanLabel(name);
+    }
+}
+
 function setCount({ li, count }) {
     const c = li.querySelector('.stc-count');
-    if (c) c.textContent = `(${count})`;
+    if (c) c.textContent = String(count);
 }
 
 function schedule() {
@@ -163,17 +201,20 @@ jQuery(() => {
     settings();
     buildSettings();
 
-    // Tap the arrow / count on a divider row to fold it.
-    $(document).on('click', '.stc-toggle', function (e) {
-        e.preventDefault();
-        e.stopPropagation();
-        const li = this.closest('li');
+    // Tap a category title to fold it. Capture phase so it wins over the title's "edit" link;
+    // the pencil icon still opens the editor.
+    document.addEventListener('click', (e) => {
+        const cell = e.target.closest?.('#completion_prompt_manager_list li.stc-divider .completion_prompt_manager_prompt_name');
+        if (!cell) return;
+        const li = cell.closest('li');
         const key = li?.dataset.stcKey;
         if (!key) return;
+        e.preventDefault();
+        e.stopPropagation();
         settings().collapsed[key] = !isCollapsed(key);
         saveSettingsDebounced();
         apply();
-    });
+    }, true);
 
     observe();
     apply();
