@@ -82,12 +82,24 @@ function apply() {
     const list = document.getElementById('completion_prompt_manager_list');
     if (!list) return;
 
+    // Never touch the list while a row is being dragged (this is what froze it).
+    if (isDragging(list)) { schedule(250); return; }
+
+    // Safety valve: if something keeps re-triggering us, back off instead of freezing the page.
+    const now = Date.now();
+    burst = burst.filter(t => now - t < 1000);
+    if (burst.length > 15) { schedule(1000); return; }
+    burst.push(now);
+
     observer?.disconnect();
     try {
         if (!settings().enabled) { clean(list); return; }
 
         const re = dividerRegex();
-        const rows = [...list.children].filter(li => li.classList.contains('completion_prompt_manager_prompt'));
+        const rows = [...list.children].filter(li =>
+            li.classList.contains('completion_prompt_manager_prompt')
+            && !li.classList.contains('ui-sortable-helper')
+            && !li.classList.contains('ui-sortable-placeholder'));
 
         let current = null;   // { li, key, count }
         for (const li of rows) {
@@ -142,15 +154,21 @@ function setCount({ li, count }) {
     if (c) c.textContent = String(count);
 }
 
-function schedule() {
-    if (queued) return;
-    queued = true;
-    requestAnimationFrame(apply);
+let timer = null;
+let burst = [];
+
+function isDragging(list) {
+    return !!list.querySelector('.ui-sortable-helper, .ui-sortable-placeholder');
+}
+
+function schedule(delay = 60) {
+    if (timer) return;
+    timer = setTimeout(() => { timer = null; apply(); }, delay);
 }
 
 function observe() {
     const target = document.getElementById('completion_prompt_manager') || document.body;
-    if (!observer) observer = new MutationObserver(schedule);
+    if (!observer) observer = new MutationObserver(() => schedule());
     observer.observe(target, { childList: true, subtree: true });
 }
 
@@ -215,6 +233,9 @@ jQuery(() => {
         saveSettingsDebounced();
         apply();
     }, true);
+
+    // After a drop, re-apply once SillyTavern has finished re-rendering.
+    $(document).on('sortstop', '#completion_prompt_manager_list', () => schedule(300));
 
     observe();
     apply();

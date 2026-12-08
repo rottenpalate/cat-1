@@ -70,3 +70,7 @@ li.stc-divider .prompt_manager_prompt_controls { justify-content: flex-end !impo
 }
 
 .stc-settings .stc-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+
+/* a row that is being dragged must always stay visible and un-inset */
+#completion_prompt_manager_list li.ui-sortable-helper,
+#completion_prompt_manager_list li.ui-sortable-placeholder { display: grid !important; }

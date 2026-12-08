@@ -19,3 +19,7 @@ Header text is shown clean (equals signs hidden); real prompt names are never ch
 
 ## 1.1.0
 Fixed the squashed/broken rows: the arrow and count now live inside the name cell instead of adding a 4th item to SillyTavern's row grid.
+
+## 1.1.1
+Fixed freezing when dragging / adding prompts: the extension no longer touches the list while a row is mid-drag, re-applies after the drop, and backs off if anything loops.
+Tip: to move a prompt into a category, drop it right under that category's header (works even when it is closed).
