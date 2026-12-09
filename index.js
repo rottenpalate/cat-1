@@ -1,3 +1,4 @@
+
 /**
  * SillyTavern Prompt Categories & Prompt Box (v2.1.0)
  * ============================================================================
@@ -29,7 +30,7 @@
     'use strict';
 
     const MODULE_NAME = 'st_prompt_categories';
-    const VERSION = '2.3.1';
+    const VERSION = '2.4.0';
 
     const CONTAINER_SELECTOR = '#completion_prompt_manager';
     const LIST_SELECTOR = '#completion_prompt_manager_list';
@@ -53,6 +54,7 @@
     let isDragging = false;
     let searchQuery = '';
     let boxPanelOpen = false;
+    let reorderMode = false;
     let dragContext = null;
     let editingPromptId = null;
     let editPopupObserver = null;
@@ -273,6 +275,11 @@
                 background: rgba(167, 139, 250, 0.2);
                 border-color: rgba(167, 139, 250, 0.45);
             }
+            .stpc-btn.stpc-active {
+                background: rgba(167, 139, 250, 0.38);
+                border-color: rgba(167, 139, 250, 0.85);
+                box-shadow: 0 0 0 1px rgba(167, 139, 250, 0.4);
+            }
 
             /* Add Category Drawer */
             #stpc-add-bar {
@@ -380,6 +387,32 @@
                 color: inherit;
             }
 
+            /* Prevent ANY prompt row from overflowing or clipping Edit/Toggle on mobile */
+            ${LIST_SELECTOR} ${PROMPT_SELECTOR} {
+                display: flex !important;
+                align-items: center !important;
+                gap: 4px !important;
+                max-width: 100% !important;
+                box-sizing: border-box !important;
+                overflow: hidden !important;
+            }
+            ${LIST_SELECTOR} ${PROMPT_SELECTOR} .completion_prompt_manager_prompt_name {
+                display: flex !important;
+                align-items: center !important;
+                gap: 4px !important;
+                flex: 1 1 0% !important;
+                min-width: 0 !important;
+                overflow: hidden !important;
+            }
+            ${LIST_SELECTOR} ${PROMPT_SELECTOR} .completion_prompt_manager_prompt_name a.prompt-manager-inspect-action {
+                display: block !important;
+                flex: 1 1 0% !important;
+                min-width: 0 !important;
+                overflow: hidden !important;
+                text-overflow: ellipsis !important;
+                white-space: nowrap !important;
+            }
+
             /* Category Header Row (Zero Overflow on Mobile) */
             ${LIST_SELECTOR} li.stpc-category-header {
                 display: flex !important;
@@ -465,22 +498,46 @@
                 display: inline-flex !important;
                 align-items: center;
                 justify-content: center;
-                width: 17px;
-                height: 17px;
+                width: 18px;
+                height: 18px;
                 border-radius: 4px;
                 cursor: pointer;
-                opacity: 0.72;
-                font-size: 0.75em;
+                opacity: 0.78;
+                font-size: 0.78em;
                 flex-shrink: 0;
             }
             .stpc-cat-ctrl:hover {
                 opacity: 1;
                 background: rgba(255, 255, 255, 0.12);
             }
+            /* Hide Up/Down arrows in normal mode so Edit & Toggle always fit cleanly */
+            .stpc-move-btn {
+                display: none !important;
+            }
+            /* In Reorder Mode, show roomy Up/Down buttons and temporarily hide other row actions */
+            ${LIST_SELECTOR}.stpc-reorder-mode .stpc-move-btn {
+                display: inline-flex !important;
+                width: 26px !important;
+                height: 24px !important;
+                font-size: 0.85em !important;
+                opacity: 1 !important;
+                background: rgba(167, 139, 250, 0.18);
+                border: 1px solid rgba(167, 139, 250, 0.45);
+            }
+            ${LIST_SELECTOR}.stpc-reorder-mode .prompt-manager-detach-action,
+            ${LIST_SELECTOR}.stpc-reorder-mode .prompt-manager-edit-action,
+            ${LIST_SELECTOR}.stpc-reorder-mode .prompt-manager-toggle-action,
+            ${LIST_SELECTOR}.stpc-reorder-mode .stpc-cat-eye-btn,
+            ${LIST_SELECTOR}.stpc-reorder-mode .stpc-cat-box-btn,
+            ${LIST_SELECTOR}.stpc-reorder-mode .stpc-prompt-box-btn,
+            ${LIST_SELECTOR}.stpc-reorder-mode .completion_prompt_manager_prompt_tokens,
+            ${LIST_SELECTOR}.stpc-reorder-mode .prompt_manager_prompt_tokens {
+                display: none !important;
+            }
             ${LIST_SELECTOR} .prompt_manager_prompt_controls {
                 display: flex !important;
                 align-items: center !important;
-                gap: 3px !important;
+                gap: 4px !important;
                 flex: 0 0 auto !important;
                 margin-left: auto !important;
             }
@@ -538,8 +595,8 @@
 
             /* Child Prompts (Aligned cleanly inside container without overflowing right edge) */
             ${LIST_SELECTOR} li.stpc-child-prompt {
-                margin-left: 10px !important;
-                width: calc(100% - 10px) !important;
+                margin-left: 8px !important;
+                width: calc(100% - 8px) !important;
                 box-sizing: border-box !important;
                 border-left: 2px solid rgba(167, 139, 250, 0.35) !important;
                 border-radius: 6px !important;
@@ -963,6 +1020,12 @@
                         <option value="bottom">Bottom</option>
                     </select>
                     <button type="button" class="stpc-btn stpc-btn-accent" id="stpc-edit-folder-move-now" title="Move prompt to selected folder now">Move</button>
+                    <button type="button" class="stpc-btn stpc-btn-icon" id="stpc-edit-nudge-up" title="Move up 1 step">
+                        <i class="fa-solid fa-arrow-up"></i>
+                    </button>
+                    <button type="button" class="stpc-btn stpc-btn-icon" id="stpc-edit-nudge-down" title="Move down 1 step">
+                        <i class="fa-solid fa-arrow-down"></i>
+                    </button>
                 </div>
             `;
 
@@ -987,27 +1050,27 @@
                     notify(`Moved to ${position} of "${label}"`, 'success');
                 }
             });
+
+            const nudgeFromEdit = (dir) => {
+                if (!editingPromptId) return;
+                const l = document.querySelector(LIST_SELECTOR);
+                const row = l?.querySelector(`${PROMPT_SELECTOR}[data-pm-identifier="${CSS.escape(editingPromptId)}"]`);
+                if (l && row) moveSinglePrompt(l, row, dir);
+            };
+            wrap.querySelector('#stpc-edit-nudge-up').addEventListener('click', () => nudgeFromEdit(-1));
+            wrap.querySelector('#stpc-edit-nudge-down').addEventListener('click', () => nudgeFromEdit(1));
         }
 
         wrap.style.display = 'flex';
 
         const select = wrap.querySelector('#stpc-edit-folder-select');
         const moveNowBtn = wrap.querySelector('#stpc-edit-folder-move-now');
-        if (moveNowBtn) {
-            moveNowBtn.style.display = editingPromptId ? 'inline-flex' : 'none';
-        }
-
-        select.innerHTML = '';
-
-        const topOpt = document.createElement('option');
-        topOpt.value = '__TOP__';
-        topOpt.textContent = '⬆️ Top (No Folder)';
-        select.appendChild(topOpt);
-
-        for (const g of groups) {
-            const opt = document.createElement('option');
-            opt.value = g.id;
-            opt.textContent = `📂 ${getPromptName(g.header)}`;
+        const nudgeUpBtn = wrap.querySelector('#stpc-edit-nudge-up');
+        const nudgeDownBtn = wrap.querySelector('#stpc-edit-nudge-down');
+        const showLiveControls = editingPromptId ? 'inline-flex' : 'none';
+        if (moveNowBtn) moveNowBtn.style.display = showLiveControls;
+        if (nudgeUpBtn) nudgeUpBtn.style.display = showLiveControls;
+        if (nudgeDownBtn) nudgeDownBtn.style.display = showLiveControls;
             select.appendChild(opt);
         }
 
@@ -1467,6 +1530,9 @@
         toolbar.id = 'stpc-toolbar';
         toolbar.innerHTML = `
             <input type="text" class="stpc-search" id="stpc-search-input" placeholder="Search..." />
+            <button type="button" class="stpc-btn stpc-btn-icon" id="stpc-reorder-toggle" title="Toggle Reorder Mode (Up/Down arrows)">
+                <i class="fa-solid fa-up-down"></i>
+            </button>
             <button type="button" class="stpc-btn stpc-btn-icon" id="stpc-expand-all" title="Expand all categories">
                 <i class="fa-solid fa-angles-down"></i>
             </button>
@@ -1516,6 +1582,17 @@
         searchInput.addEventListener('input', (e) => {
             searchQuery = e.target.value.trim().toLowerCase();
             applyCategories();
+        });
+
+        const reorderBtn = toolbar.querySelector('#stpc-reorder-toggle');
+        reorderBtn.classList.toggle('stpc-active', reorderMode);
+        reorderBtn.addEventListener('click', () => {
+            reorderMode = !reorderMode;
+            reorderBtn.classList.toggle('stpc-active', reorderMode);
+            const currentList = document.querySelector(LIST_SELECTOR);
+            if (currentList) {
+                currentList.classList.toggle('stpc-reorder-mode', reorderMode);
+            }
         });
 
         toolbar.querySelector('#stpc-expand-all').addEventListener('click', () => setAllCollapsed(false));
@@ -1578,6 +1655,7 @@
             ensureToolbar(listEl);
             bindSortableHooks(listEl);
             renderBoxPanel();
+            listEl.classList.toggle('stpc-reorder-mode', reorderMode);
 
             const { items, groups } = parseGroups(listEl);
             const collapsedMap = getCollapsedMap();
@@ -1676,7 +1754,7 @@
                     let downBtn = controls.querySelector('.stpc-cat-down-btn');
                     if (!downBtn) {
                         downBtn = document.createElement('span');
-                        downBtn.className = 'stpc-cat-ctrl stpc-cat-down-btn fa-solid fa-arrow-down';
+                        downBtn.className = 'stpc-cat-ctrl stpc-move-btn stpc-cat-down-btn fa-solid fa-arrow-down';
                         downBtn.title = 'Move category down';
                         downBtn.addEventListener('click', (e) => {
                             e.stopPropagation();
@@ -1689,7 +1767,7 @@
                     let upBtn = controls.querySelector('.stpc-cat-up-btn');
                     if (!upBtn) {
                         upBtn = document.createElement('span');
-                        upBtn.className = 'stpc-cat-ctrl stpc-cat-up-btn fa-solid fa-arrow-up';
+                        upBtn.className = 'stpc-cat-ctrl stpc-move-btn stpc-cat-up-btn fa-solid fa-arrow-up';
                         upBtn.title = 'Move category up';
                         upBtn.addEventListener('click', (e) => {
                             e.stopPropagation();
@@ -1750,7 +1828,7 @@
                     controls.prepend(boxPromptBtn);
 
                     const downPromptBtn = document.createElement('span');
-                    downPromptBtn.className = 'stpc-cat-ctrl stpc-prompt-down-btn fa-solid fa-arrow-down';
+                    downPromptBtn.className = 'stpc-cat-ctrl stpc-move-btn stpc-prompt-down-btn fa-solid fa-arrow-down';
                     downPromptBtn.title = 'Move prompt down';
                     downPromptBtn.addEventListener('click', (e) => {
                         e.stopPropagation();
@@ -1760,7 +1838,7 @@
                     controls.prepend(downPromptBtn);
 
                     const upPromptBtn = document.createElement('span');
-                    upPromptBtn.className = 'stpc-cat-ctrl stpc-prompt-up-btn fa-solid fa-arrow-up';
+                    upPromptBtn.className = 'stpc-cat-ctrl stpc-move-btn stpc-prompt-up-btn fa-solid fa-arrow-up';
                     upPromptBtn.title = 'Move prompt up';
                     upPromptBtn.addEventListener('click', (e) => {
                         e.stopPropagation();
