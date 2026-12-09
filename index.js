@@ -1,4 +1,3 @@
-
 /**
  * SillyTavern Prompt Categories & Prompt Box (v2.1.0)
  * ============================================================================
@@ -30,7 +29,7 @@
     'use strict';
 
     const MODULE_NAME = 'st_prompt_categories';
-    const VERSION = '2.4.0';
+    const VERSION = '2.4.1';
 
     const CONTAINER_SELECTOR = '#completion_prompt_manager';
     const LIST_SELECTOR = '#completion_prompt_manager_list';
@@ -1071,6 +1070,18 @@
         if (moveNowBtn) moveNowBtn.style.display = showLiveControls;
         if (nudgeUpBtn) nudgeUpBtn.style.display = showLiveControls;
         if (nudgeDownBtn) nudgeDownBtn.style.display = showLiveControls;
+
+        select.innerHTML = '';
+
+        const topOpt = document.createElement('option');
+        topOpt.value = '__TOP__';
+        topOpt.textContent = '⬆️ Top of list (No folder)';
+        select.appendChild(topOpt);
+
+        for (const g of groups) {
+            const opt = document.createElement('option');
+            opt.value = g.id;
+            opt.textContent = getPromptName(g.header) || g.id;
             select.appendChild(opt);
         }
 
