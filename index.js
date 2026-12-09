@@ -29,7 +29,7 @@
     'use strict';
 
     const MODULE_NAME = 'st_prompt_categories';
-    const VERSION = '2.1.0';
+    const VERSION = '2.1.1';
 
     const CONTAINER_SELECTOR = '#completion_prompt_manager';
     const LIST_SELECTOR = '#completion_prompt_manager_list';
@@ -136,6 +136,71 @@
             settings.collapsedByPreset[key] = {};
         }
         return settings.collapsedByPreset[key];
+    }
+
+    /* ========================================================================
+       PROMPT DOM HELPERS & GROUP PARSING
+       ======================================================================== */
+
+    function getPromptId(li) {
+        return li.getAttribute('data-pm-identifier') || getPromptName(li);
+    }
+
+    function getPromptName(li) {
+        const link = li.querySelector('.completion_prompt_manager_prompt_name a');
+        if (link) return link.textContent.trim();
+        const container = li.querySelector('.completion_prompt_manager_prompt_name');
+        if (!container) return '';
+        let text = '';
+        for (const node of container.childNodes) {
+            if (node.nodeType === Node.TEXT_NODE) {
+                text += node.textContent;
+            } else if (
+                node.nodeType === Node.ELEMENT_NODE &&
+                !node.classList.contains('stpc-chevron') &&
+                !node.classList.contains('stpc-count-badge')
+            ) {
+                text += node.textContent;
+            }
+        }
+        return text.trim();
+    }
+
+    function isPromptEnabled(li) {
+        if (li.classList.contains('completion_prompt_manager_prompt_disabled')) return false;
+        const toggle = li.querySelector('.prompt-manager-toggle-action');
+        if (toggle) return toggle.classList.contains('fa-toggle-on');
+        return true;
+    }
+
+    function isCategoryHeader(li) {
+        const name = getPromptName(li);
+        if (!name) return false;
+        try {
+            return new RegExp(settings.headerPattern, 'i').test(name);
+        } catch {
+            return /^(?:={3,}|-{3,}|#{2,})/.test(name);
+        }
+    }
+
+    function parseGroups(listEl) {
+        const items = Array.from(listEl.querySelectorAll(PROMPT_SELECTOR));
+        const groups = [];
+        let currentGroup = null;
+
+        for (const li of items) {
+            if (isCategoryHeader(li)) {
+                currentGroup = {
+                    id: getPromptId(li),
+                    header: li,
+                    children: [],
+                };
+                groups.push(currentGroup);
+            } else if (currentGroup) {
+                currentGroup.children.push(li);
+            }
+        }
+        return { items, groups };
     }
 
     /* ========================================================================
@@ -622,6 +687,245 @@
                     nameInput.dispatchEvent(new Event('input', { bubbles: true }));
                 }
             }, 100);
+        }
+    }
+
+    /* ========================================================================
+       PROMPT BOX (STASH & UNBOX ACROSS PRESETS)
+       ======================================================================== */
+
+    function extractPromptRecord(li) {
+        const id = getPromptId(li);
+        const name = getPromptName(li);
+        const enabled = isPromptEnabled(li);
+        const oai = getOaiSettings();
+
+        if (oai && Array.isArray(oai.prompts)) {
+            const found = oai.prompts.find((p) => p.identifier === id);
+            if (found) {
+                return {
+                    ...structuredClone(found),
+                    enabled,
+                };
+            }
+        }
+
+        return {
+            identifier: id,
+            name,
+            role: 'system',
+            content: '',
+            system_prompt: false,
+            marker: false,
+            injection_position: 0,
+            injection_depth: 4,
+            injection_order: 100,
+            forbid_overrides: false,
+            enabled,
+        };
+    }
+
+    async function removePromptsFromCurrentPreset(identifiers) {
+        const oai = getOaiSettings();
+        if (!oai || !Array.isArray(oai.prompts)) return;
+        const idSet = new Set(identifiers);
+
+        oai.prompts = oai.prompts.filter((p) => !idSet.has(p.identifier) || p.system_prompt || p.marker);
+        if (Array.isArray(oai.prompt_order)) {
+            for (const entry of oai.prompt_order) {
+                if (Array.isArray(entry.order)) {
+                    entry.order = entry.order.filter((item) => !idSet.has(item.identifier));
+                }
+            }
+        }
+        await persistAndRefreshPromptManager();
+    }
+
+    async function boxSinglePrompt(li) {
+        const record = extractPromptRecord(li);
+        settings.boxedItems.push({
+            boxId: 'box_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+            type: 'prompt',
+            label: record.name || 'Unnamed Prompt',
+            sourcePreset: getCurrentPresetKey(),
+            prompts: [record],
+        });
+        saveSettings();
+        renderBoxPanel();
+
+        if (settings.cutOnBox) {
+            await removePromptsFromCurrentPreset([record.identifier]);
+            notify(`Cut & boxed "${record.name}"`, 'success');
+        } else {
+            notify(`Boxed "${record.name}"`, 'success');
+        }
+    }
+
+    async function boxCategoryGroup(group) {
+        const headerRec = extractPromptRecord(group.header);
+        const childRecs = group.children.map((c) => extractPromptRecord(c));
+        const allRecs = [headerRec, ...childRecs];
+
+        settings.boxedItems.push({
+            boxId: 'box_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+            type: 'category',
+            label: headerRec.name || 'Unnamed Category',
+            sourcePreset: getCurrentPresetKey(),
+            prompts: allRecs,
+        });
+        saveSettings();
+        renderBoxPanel();
+
+        if (settings.cutOnBox) {
+            await removePromptsFromCurrentPreset(allRecs.map((r) => r.identifier));
+            notify(`Cut & boxed "${headerRec.name}" (${childRecs.length} toggles)`, 'success');
+        } else {
+            notify(`Boxed "${headerRec.name}" (${childRecs.length} toggles)`, 'success');
+        }
+    }
+
+    async function injectPromptsIntoCurrentPreset(promptRecords) {
+        const oai = getOaiSettings();
+        if (!oai || !Array.isArray(oai.prompts)) {
+            notify('Could not access active Chat Completion preset.', 'error');
+            return false;
+        }
+
+        const activeOrder = findActivePromptOrderArray(oai);
+
+        for (const rec of promptRecords) {
+            const newId = 'stpc_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+            const clone = structuredClone(rec);
+            const wasEnabled = clone.enabled !== false;
+            delete clone.enabled;
+
+            clone.identifier = newId;
+            clone.system_prompt = false;
+            clone.marker = false;
+
+            oai.prompts.push(clone);
+            activeOrder.push({ identifier: newId, enabled: wasEnabled });
+        }
+
+        await persistAndRefreshPromptManager();
+        return true;
+    }
+
+    async function unboxItem(boxId, keepInBox = false) {
+        const idx = settings.boxedItems.findIndex((b) => b.boxId === boxId);
+        if (idx === -1) return;
+        const item = settings.boxedItems[idx];
+
+        const ok = await injectPromptsIntoCurrentPreset(item.prompts);
+        if (!ok) return;
+
+        if (!keepInBox) {
+            settings.boxedItems.splice(idx, 1);
+            saveSettings();
+        }
+        renderBoxPanel();
+        notify(`Unboxed "${item.label}" into "${getCurrentPresetKey()}"`, 'success');
+    }
+
+    async function unboxAllItems(keepInBox = false) {
+        if (!settings.boxedItems.length) return;
+        const allRecords = settings.boxedItems.flatMap((b) => b.prompts);
+        const count = settings.boxedItems.length;
+
+        const ok = await injectPromptsIntoCurrentPreset(allRecords);
+        if (!ok) return;
+
+        if (!keepInBox) {
+            settings.boxedItems = [];
+            saveSettings();
+        }
+        renderBoxPanel();
+        notify(`Unboxed ${count} item(s) into "${getCurrentPresetKey()}"`, 'success');
+    }
+
+    function removeBoxedItem(boxId) {
+        settings.boxedItems = settings.boxedItems.filter((b) => b.boxId !== boxId);
+        saveSettings();
+        renderBoxPanel();
+    }
+
+    function renderBoxPanel() {
+        const badge = document.getElementById('stpc-box-badge');
+        const panel = document.getElementById('stpc-box-panel');
+        const list = document.getElementById('stpc-box-items');
+        const cutCheckbox = document.getElementById('stpc-cut-on-box');
+        const items = settings.boxedItems || [];
+
+        if (badge) {
+            badge.textContent = String(items.length);
+            badge.classList.toggle('empty', items.length === 0);
+        }
+        if (cutCheckbox) {
+            cutCheckbox.checked = Boolean(settings.cutOnBox);
+        }
+        if (!panel || !list) return;
+
+        panel.classList.toggle('open', boxPanelOpen);
+        list.innerHTML = '';
+
+        if (!items.length) {
+            const empty = document.createElement('div');
+            empty.style.cssText = 'opacity:0.7; font-size:0.8em; text-align:center; padding:8px;';
+            empty.textContent = 'Box is empty. Tap the box icon on any prompt or category to stash it, switch presets, then unbox!';
+            list.appendChild(empty);
+            return;
+        }
+
+        for (const item of items) {
+            const row = document.createElement('div');
+            row.className = 'stpc-box-item';
+
+            const info = document.createElement('div');
+            info.className = 'stpc-box-item-info';
+
+            const nameEl = document.createElement('div');
+            nameEl.className = 'stpc-box-item-name';
+            nameEl.textContent = (item.type === 'category' ? '📂 ' : '📄 ') + item.label;
+
+            const metaEl = document.createElement('div');
+            metaEl.className = 'stpc-box-item-meta';
+            const countTxt = item.type === 'category' ? `${Math.max(0, item.prompts.length - 1)} toggles • ` : '';
+            metaEl.textContent = `${countTxt}From: ${item.sourcePreset}`;
+
+            info.appendChild(nameEl);
+            info.appendChild(metaEl);
+
+            const actions = document.createElement('div');
+            actions.style.cssText = 'display:flex; gap:4px; flex-shrink:0;';
+
+            const unboxBtn = document.createElement('button');
+            unboxBtn.type = 'button';
+            unboxBtn.className = 'stpc-btn stpc-btn-accent';
+            unboxBtn.textContent = 'Unbox';
+            unboxBtn.title = 'Unbox into current preset and remove from Box';
+            unboxBtn.addEventListener('click', () => unboxItem(item.boxId, false));
+
+            const copyBtn = document.createElement('button');
+            copyBtn.type = 'button';
+            copyBtn.className = 'stpc-btn';
+            copyBtn.textContent = '+Copy';
+            copyBtn.title = 'Unbox and keep a copy in Box';
+            copyBtn.addEventListener('click', () => unboxItem(item.boxId, true));
+
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'stpc-btn';
+            delBtn.textContent = '✕';
+            delBtn.title = 'Remove from Box';
+            delBtn.addEventListener('click', () => removeBoxedItem(item.boxId));
+
+            actions.appendChild(unboxBtn);
+            actions.appendChild(copyBtn);
+            actions.appendChild(delBtn);
+
+            row.appendChild(info);
+            row.appendChild(actions);
+            list.appendChild(row);
         }
     }
 
