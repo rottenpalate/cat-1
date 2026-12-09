@@ -29,7 +29,7 @@
     'use strict';
 
     const MODULE_NAME = 'st_prompt_categories';
-    const VERSION = '2.3.0';
+    const VERSION = '2.3.1';
 
     const CONTAINER_SELECTOR = '#completion_prompt_manager';
     const LIST_SELECTOR = '#completion_prompt_manager_list';
@@ -1703,6 +1703,26 @@
                 // Update children visibility & search state
                 let anyChildMatches = false;
                 const headerMatches = !searchQuery || getPromptName(header).toLowerCase().includes(searchQuery);
+
+                for (const child of group.children) {
+                    childSet.add(child);
+                    child.classList.add('stpc-child-prompt');
+                    child.classList.remove('stpc-category-header', 'stpc-collapsed');
+
+                    const childMatches = !searchQuery || headerMatches || getPromptName(child).toLowerCase().includes(searchQuery);
+                    if (searchQuery) {
+                        child.classList.toggle('stpc-hidden-search', !childMatches);
+                        child.classList.remove('stpc-hidden-child');
+                        if (childMatches) anyChildMatches = true;
+                    } else {
+                        child.classList.remove('stpc-hidden-search');
+                        child.classList.toggle('stpc-hidden-child', isCollapsed);
+                    }
+                }
+
+                header.classList.toggle('stpc-hidden-search', Boolean(searchQuery && !headerMatches && !anyChildMatches));
+            }
+
             // 2. Decorate non-header prompts (add Up/Down + Box icons once + handle ungrouped search)
             for (const li of items) {
                 if (headerSet.has(li)) continue;
