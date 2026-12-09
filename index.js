@@ -1,6 +1,6 @@
 /**
- * SillyTavern Prompt Categories (Lumiverse-style Dropdowns)
- * ---------------------------------------------------------
+ * SillyTavern Prompt Categories (Lumiverse-style Dropdowns + Prompt Box)
+ * ----------------------------------------------------------------------
  * Turns separator prompts (e.g., "=== ⚙️ 1 Core", "====== 2. AUTHORS", "--- Section")
  * or manually marked headers in Chat Completion Prompt Manager into collapsible
  * dropdown categories with:
@@ -8,6 +8,8 @@
  *   - Active / Total prompt counters
  *   - One-click category batch toggle (enable/disable all prompts inside)
  *   - Whole-category drag-and-drop reordering & Up/Down quick-move buttons
+ *   - Prompt Box (Stash & Unbox): Box single toggles or entire categories,
+ *     switch presets, and Unbox them directly into the new preset without copy-pasting
  *   - "+ Add Category" button & live search filter
  *   - Zero modification to your preset format (100% compatible with SillyTavern)
  */
@@ -27,6 +29,7 @@
         showMoveButtons: true,
         collapsedByPreset: {},
         manualHeaders: {},
+        boxedItems: [],
     };
 
     let settings = null;
@@ -34,10 +37,7 @@
     let renderTimer = null;
     let searchQuery = '';
     let dragContext = null;
-
-    /* -------------------------------------------------------
-       SETTINGS & HELPERS
-       ------------------------------------------------------- */
+    let boxPanelOpen = false;
     function getContextSafe() {
         try {
             return window.SillyTavern?.getContext?.() || null;
@@ -202,6 +202,79 @@
                 background: rgba(0,0,0,0.35);
                 color: inherit;
                 font-size: 0.85em;
+            }
+
+            /* Prompt Box Panel */
+            #stpc-box-panel {
+                display: none;
+                flex-direction: column;
+                gap: 7px;
+                padding: 9px 10px;
+                margin-bottom: 8px;
+                background: rgba(167, 139, 250, 0.08);
+                border: 1px solid rgba(167, 139, 250, 0.4);
+                border-radius: 8px;
+            }
+            #stpc-box-panel.open {
+                display: flex;
+            }
+            .stpc-box-header {
+                display: flex;
+                flex-wrap: wrap;
+                align-items: center;
+                justify-content: space-between;
+                gap: 6px;
+                font-size: 0.85em;
+                font-weight: 700;
+            }
+            .stpc-box-items {
+                display: flex;
+                flex-direction: column;
+                gap: 5px;
+                max-height: 210px;
+                overflow-y: auto;
+            }
+            .stpc-box-item {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 8px;
+                padding: 6px 8px;
+                border-radius: 6px;
+                background: rgba(0,0,0,0.28);
+                border: 1px solid rgba(255,255,255,0.1);
+                font-size: 0.84em;
+            }
+            .stpc-box-item-info {
+                flex: 1;
+                min-width: 0;
+            }
+            .stpc-box-item-name {
+                font-weight: 600;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
+            .stpc-box-item-meta {
+                font-size: 0.8em;
+                opacity: 0.7;
+            }
+            .stpc-box-badge {
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                min-width: 17px;
+                height: 17px;
+                padding: 0 5px;
+                border-radius: 99px;
+                background: rgba(167, 139, 250, 0.85);
+                color: #111;
+                font-size: 0.78em;
+                font-weight: 700;
+            }
+            .stpc-box-badge.empty {
+                background: rgba(255,255,255,0.14);
+                color: inherit;
             }
 
             /* Category Header Row */
@@ -391,6 +464,274 @@
     }
 
     /* -------------------------------------------------------
+       PROMPT BOX (STASH & UNBOX ACROSS PRESETS)
+       ------------------------------------------------------- */
+    function getOaiSettings() {
+        const ctx = getContextSafe();
+        return ctx?.chatCompletionSettings || null;
+    }
+
+    function notifyUser(message, type = 'info') {
+        if (window.toastr && typeof window.toastr[type] === 'function') {
+            window.toastr[type](message, 'Prompt Box');
+        } else {
+            console.log(`[ST Prompt Categories] ${message}`);
+        }
+    }
+
+    function extractPromptRecord(li) {
+        const id = getPromptId(li);
+        const name = getPromptName(li);
+        const enabled = isPromptEnabled(li);
+        const oai = getOaiSettings();
+
+        if (oai && Array.isArray(oai.prompts)) {
+            const found = oai.prompts.find((p) => p.identifier === id);
+            if (found) {
+                return {
+                    ...structuredClone(found),
+                    enabled,
+                };
+            }
+        }
+
+        // Fallback minimal record if oai_settings wasn't directly readable
+        return {
+            identifier: id,
+            name,
+            role: 'system',
+            content: '',
+            system_prompt: false,
+            marker: false,
+            injection_position: 0,
+            injection_depth: 4,
+            injection_order: 100,
+            forbid_overrides: false,
+            enabled,
+        };
+    }
+
+    function boxSinglePrompt(li) {
+        const record = extractPromptRecord(li);
+        if (!Array.isArray(settings.boxedItems)) settings.boxedItems = [];
+
+        settings.boxedItems.push({
+            boxId: 'box_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+            type: 'prompt',
+            label: record.name || 'Unnamed Prompt',
+            sourcePreset: getCurrentPresetKey(),
+            prompts: [record],
+        });
+        saveSettings();
+        renderBoxPanel();
+        notifyUser(`Boxed "${record.name}"`, 'success');
+    }
+
+    function boxCategoryGroup(group) {
+        const headerRec = extractPromptRecord(group.header);
+        const childRecs = group.children.map((c) => extractPromptRecord(c));
+        if (!Array.isArray(settings.boxedItems)) settings.boxedItems = [];
+
+        settings.boxedItems.push({
+            boxId: 'box_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+            type: 'category',
+            label: headerRec.name || 'Unnamed Category',
+            sourcePreset: getCurrentPresetKey(),
+            prompts: [headerRec, ...childRecs],
+        });
+        saveSettings();
+        renderBoxPanel();
+        notifyUser(`Boxed category "${headerRec.name}" (${childRecs.length} prompts)`, 'success');
+    }
+
+    async function injectPromptsIntoCurrentPreset(promptRecords) {
+        const ctx = getContextSafe();
+        const oai = getOaiSettings();
+
+        if (!oai || !Array.isArray(oai.prompts)) {
+            notifyUser('Could not access active Chat Completion preset settings.', 'error');
+            return false;
+        }
+
+        const addedEntries = [];
+        for (const rec of promptRecords) {
+            const newId = 'stpc_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+            const clone = {
+                ...structuredClone(rec),
+                identifier: newId,
+                system_prompt: false,
+                marker: false,
+            };
+            oai.prompts.push(clone);
+            addedEntries.push({ identifier: newId, enabled: rec.enabled !== false });
+        }
+
+        // Add to active prompt_order entries (ST uses 100001 as the global/default order bucket)
+        if (!Array.isArray(oai.prompt_order)) {
+            oai.prompt_order = [];
+        }
+        const targetCharIds = new Set([100001]);
+        if (ctx?.characterId !== undefined && ctx?.characterId !== null) {
+            const numId = Number(ctx.characterId);
+            if (!Number.isNaN(numId)) targetCharIds.add(numId);
+        }
+
+        let updatedAnyOrder = false;
+        for (const entry of oai.prompt_order) {
+            if (targetCharIds.has(Number(entry.character_id)) && Array.isArray(entry.order)) {
+                entry.order.push(...addedEntries.map((e) => ({ ...e })));
+                updatedAnyOrder = true;
+            }
+        }
+        if (!updatedAnyOrder) {
+            oai.prompt_order.push({
+                character_id: 100001,
+                order: addedEntries.map((e) => ({ ...e })),
+            });
+        }
+
+        // Persist to SillyTavern & refresh Prompt Manager UI
+        try {
+            const pm = ctx?.getPresetManager?.('openai');
+            if (pm && typeof pm.savePreset === 'function') {
+                const presetName = pm.getSelectedPresetName?.();
+                if (presetName) {
+                    await pm.savePreset(presetName, oai);
+                }
+            } else {
+                const updateBtn = document.querySelector('#update_oai_preset');
+                if (updateBtn) updateBtn.click();
+            }
+        } catch (err) {
+            console.warn('[ST Prompt Categories] Preset save warning:', err);
+        }
+
+        ctx?.saveSettingsDebounced?.();
+
+        // Trigger SillyTavern to re-render the Prompt Manager list from the updated preset
+        const presetSelect = document.querySelector('#settings_preset_openai');
+        if (presetSelect) {
+            presetSelect.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        scheduleApply();
+        return true;
+    }
+
+    async function unboxItem(boxId, keepInBox = false) {
+        const idx = (settings.boxedItems || []).findIndex((b) => b.boxId === boxId);
+        if (idx === -1) return;
+        const item = settings.boxedItems[idx];
+
+        const ok = await injectPromptsIntoCurrentPreset(item.prompts);
+        if (!ok) return;
+
+        if (!keepInBox) {
+            settings.boxedItems.splice(idx, 1);
+            saveSettings();
+        }
+        renderBoxPanel();
+        notifyUser(`Unboxed "${item.label}" into "${getCurrentPresetKey()}"`, 'success');
+    }
+
+    async function unboxAllItems(keepInBox = false) {
+        if (!settings.boxedItems?.length) return;
+        const allRecords = settings.boxedItems.flatMap((b) => b.prompts);
+        const count = settings.boxedItems.length;
+
+        const ok = await injectPromptsIntoCurrentPreset(allRecords);
+        if (!ok) return;
+
+        if (!keepInBox) {
+            settings.boxedItems = [];
+            saveSettings();
+        }
+        renderBoxPanel();
+        notifyUser(`Unboxed ${count} item(s) into "${getCurrentPresetKey()}"`, 'success');
+    }
+
+    function removeBoxedItem(boxId) {
+        settings.boxedItems = (settings.boxedItems || []).filter((b) => b.boxId !== boxId);
+        saveSettings();
+        renderBoxPanel();
+    }
+
+    function renderBoxPanel() {
+        const badge = document.getElementById('stpc-box-badge');
+        const panel = document.getElementById('stpc-box-panel');
+        const list = document.getElementById('stpc-box-items');
+        const items = settings.boxedItems || [];
+
+        if (badge) {
+            badge.textContent = String(items.length);
+            badge.classList.toggle('empty', items.length === 0);
+        }
+        if (!panel || !list) return;
+
+        panel.classList.toggle('open', boxPanelOpen);
+        list.innerHTML = '';
+
+        if (!items.length) {
+            const empty = document.createElement('div');
+            empty.style.cssText = 'opacity:0.7; font-size:0.82em; text-align:center; padding:8px;';
+            empty.textContent = 'Box is empty. Click the 📦 icon on any prompt or category to stash it here, then switch presets and unbox!';
+            list.appendChild(empty);
+            return;
+        }
+
+        for (const item of items) {
+            const row = document.createElement('div');
+            row.className = 'stpc-box-item';
+
+            const info = document.createElement('div');
+            info.className = 'stpc-box-item-info';
+
+            const nameEl = document.createElement('div');
+            nameEl.className = 'stpc-box-item-name';
+            nameEl.textContent = (item.type === 'category' ? '📂 ' : '📄 ') + item.label;
+
+            const metaEl = document.createElement('div');
+            metaEl.className = 'stpc-box-item-meta';
+            const countTxt = item.type === 'category' ? `${item.prompts.length - 1} toggles • ` : '';
+            metaEl.textContent = `${countTxt}From: ${item.sourcePreset}`;
+
+            info.appendChild(nameEl);
+            info.appendChild(metaEl);
+
+            const actions = document.createElement('div');
+            actions.style.cssText = 'display:flex; gap:4px; flex-shrink:0;';
+
+            const unboxBtn = document.createElement('button');
+            unboxBtn.type = 'button';
+            unboxBtn.className = 'stpc-btn stpc-btn-accent';
+            unboxBtn.textContent = 'Unbox';
+            unboxBtn.title = 'Unbox into current preset and remove from Box';
+            unboxBtn.addEventListener('click', () => unboxItem(item.boxId, false));
+
+            const copyBtn = document.createElement('button');
+            copyBtn.type = 'button';
+            copyBtn.className = 'stpc-btn';
+            copyBtn.textContent = '+Copy';
+            copyBtn.title = 'Unbox into current preset and keep a copy in Box';
+            copyBtn.addEventListener('click', () => unboxItem(item.boxId, true));
+
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'stpc-btn';
+            delBtn.textContent = '✕';
+            delBtn.title = 'Remove from Box';
+            delBtn.addEventListener('click', () => removeBoxedItem(item.boxId));
+
+            actions.appendChild(unboxBtn);
+            actions.appendChild(copyBtn);
+            actions.appendChild(delBtn);
+
+            row.appendChild(info);
+            row.appendChild(actions);
+            list.appendChild(row);
+        }
+    }
+
+    /* -------------------------------------------------------
        CREATE NEW CATEGORY HEADER IN SILLYTAVERN
        ------------------------------------------------------- */
     function createNewCategoryPrompt(rawName) {
@@ -480,7 +821,23 @@
                 <input type="text" class="stpc-search" id="stpc-search-input" placeholder="Filter prompts..." />
                 <button type="button" class="stpc-btn" id="stpc-expand-all" title="Expand all categories">Expand</button>
                 <button type="button" class="stpc-btn" id="stpc-collapse-all" title="Collapse all categories">Collapse</button>
+                <button type="button" class="stpc-btn" id="stpc-box-toggle" title="Open Prompt Box to move toggles between presets">
+                    📦 Box <span class="stpc-box-badge empty" id="stpc-box-badge">0</span>
+                </button>
                 <button type="button" class="stpc-btn stpc-btn-accent" id="stpc-add-cat-toggle" title="Create a new category header">+ Category</button>
+            `;
+
+            const boxPanel = document.createElement('div');
+            boxPanel.id = 'stpc-box-panel';
+            boxPanel.innerHTML = `
+                <div class="stpc-box-header">
+                    <span>📦 Prompt Box</span>
+                    <div style="display:flex; gap:5px;">
+                        <button type="button" class="stpc-btn stpc-btn-accent" id="stpc-unbox-all">Unbox All</button>
+                        <button type="button" class="stpc-btn" id="stpc-clear-box">Clear</button>
+                    </div>
+                </div>
+                <div class="stpc-box-items" id="stpc-box-items"></div>
             `;
 
             const addBar = document.createElement('div');
@@ -492,6 +849,7 @@
             `;
 
             parent.insertBefore(toolbar, listEl);
+            parent.insertBefore(boxPanel, listEl);
             parent.insertBefore(addBar, listEl);
 
             toolbar.querySelector('#stpc-search-input').addEventListener('input', (e) => {
@@ -500,11 +858,22 @@
             });
             toolbar.querySelector('#stpc-expand-all').addEventListener('click', () => setAllCollapsed(false));
             toolbar.querySelector('#stpc-collapse-all').addEventListener('click', () => setAllCollapsed(true));
+            toolbar.querySelector('#stpc-box-toggle').addEventListener('click', () => {
+                boxPanelOpen = !boxPanelOpen;
+                renderBoxPanel();
+            });
             toolbar.querySelector('#stpc-add-cat-toggle').addEventListener('click', () => {
                 addBar.classList.toggle('open');
                 if (addBar.classList.contains('open')) {
                     addBar.querySelector('#stpc-new-cat-name').focus();
                 }
+            });
+
+            boxPanel.querySelector('#stpc-unbox-all').addEventListener('click', () => unboxAllItems(false));
+            boxPanel.querySelector('#stpc-clear-box').addEventListener('click', () => {
+                settings.boxedItems = [];
+                saveSettings();
+                renderBoxPanel();
             });
 
             addBar.querySelector('#stpc-new-cat-create').addEventListener('click', () => {
@@ -538,6 +907,7 @@
         try {
             ensureToolbar(listEl);
             bindSortableHooks(listEl);
+            renderBoxPanel();
 
             const { items, groups } = parseGroups(listEl);
             const collapsedMap = getCollapsedMap();
@@ -588,9 +958,19 @@
                     nameContainer.appendChild(badge);
                 }
 
-                // Inject batch toggle + move up/down into controls area
+                // Inject box button + batch toggle + move up/down into controls area
                 const controls = header.querySelector('.prompt_manager_prompt_controls');
                 if (controls) {
+                    const boxCatBtn = document.createElement('span');
+                    boxCatBtn.className = 'stpc-cat-ctrl fa-solid fa-box-archive';
+                    boxCatBtn.title = 'Box entire category (move to another preset)';
+                    boxCatBtn.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        boxCategoryGroup(group);
+                    });
+                    controls.prepend(boxCatBtn);
+
                     const batchBtn = document.createElement('span');
                     batchBtn.className = 'stpc-cat-ctrl fa-solid ' + (activeCount > 0 ? 'fa-eye' : 'fa-eye-slash');
                     batchBtn.title = activeCount > 0 ? 'Disable all prompts in category' : 'Enable all prompts in category';
@@ -647,6 +1027,24 @@
                     header.classList.add('stpc-hidden-search');
                 }
             });
+
+            // Add 📦 Box button to every non-header prompt row
+            for (const li of items) {
+                if (!li.classList.contains('stpc-category-header')) {
+                    const controls = li.querySelector('.prompt_manager_prompt_controls');
+                    if (controls) {
+                        const boxPromptBtn = document.createElement('span');
+                        boxPromptBtn.className = 'stpc-cat-ctrl fa-solid fa-box-archive';
+                        boxPromptBtn.title = 'Box this prompt (move to another preset)';
+                        boxPromptBtn.addEventListener('click', (e) => {
+                            e.stopPropagation();
+                            e.preventDefault();
+                            boxSinglePrompt(li);
+                        });
+                        controls.prepend(boxPromptBtn);
+                    }
+                }
+            }
 
             // Filter ungrouped prompts if searching
             if (searchQuery) {
