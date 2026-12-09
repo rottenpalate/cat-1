@@ -1,5 +1,5 @@
 /**
- * SillyTavern Prompt Categories & Prompt Box (v2.1.0)
+ * SillyTavern Prompt Categories & Prompt Box (v2.5.0)
  * ============================================================================
  * Lightweight, mobile-friendly UI extension for SillyTavern's Chat Completion
  * Prompt Manager.
@@ -9,10 +9,10 @@
  *      - Click a category header or chevron to expand/collapse (saved per preset).
  *      - Shows active/total prompt count badge per category.
  *      - One-click Eye button to enable/disable all toggles inside a category.
- *      - Drag a category handle (or use ▲/▼ buttons) to reorder the entire category
- *        together with all of its child prompts.
- *      - "+ Category" button to create a new category header directly.
- *      - Live search filter, Expand All, and Collapse All buttons.
+ *      - Reorder Mode (⇅ button): swaps row icons for Up/Down arrows on every
+ *        category and prompt so you can reorder with zero lag and zero clipping.
+ *      - Edit / New Prompt popup includes a "Move to Folder" picker (Top/Bottom)
+ *        + quick Up/Down nudge buttons.
  *
  *   2. Prompt Box (Stash & Unbox across Presets):
  *      - Click the 📦 icon on any individual toggle OR any category header to stash
@@ -29,7 +29,7 @@
     'use strict';
 
     const MODULE_NAME = 'st_prompt_categories';
-    const VERSION = '2.4.1';
+    const VERSION = '2.5.0';
 
     const CONTAINER_SELECTOR = '#completion_prompt_manager';
     const LIST_SELECTOR = '#completion_prompt_manager_list';
@@ -56,7 +56,6 @@
     let reorderMode = false;
     let dragContext = null;
     let editingPromptId = null;
-    let editPopupObserver = null;
 
     /* ========================================================================
        SILLYTAVERN CONTEXT & PERSISTENT SETTINGS
@@ -176,12 +175,6 @@
         return true;
     }
 
-    function isCategoryHeader(li) {
-        const name = getPromptName(li);
-        if (!name) return false;
-        return isCategoryName(name);
-    }
-
     function isCategoryName(name) {
         if (!name) return false;
         try {
@@ -189,6 +182,12 @@
         } catch {
             return /^(?:={3,}|-{3,}|#{2,})/.test(name.trim());
         }
+    }
+
+    function isCategoryHeader(li) {
+        const name = getPromptName(li);
+        if (!name) return false;
+        return isCategoryName(name);
     }
 
     function parseGroups(listEl) {
@@ -212,7 +211,7 @@
     }
 
     /* ========================================================================
-       INJECTED STYLES (CLEAN, COMPACT MOBILE-FRIENDLY LUMIVERSE LOOK)
+       INJECTED STYLES (PRESERVES ST NATIVE ROW LAYOUT — ZERO MOBILE OVERFLOW)
        ======================================================================== */
 
     function injectStyles() {
@@ -228,13 +227,15 @@
                 gap: 5px;
                 padding: 5px 6px;
                 margin: 5px 0;
+                max-width: 100%;
+                box-sizing: border-box;
                 background: rgba(255, 255, 255, 0.03);
                 border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.12));
                 border-radius: 8px;
             }
             #stpc-toolbar .stpc-search {
-                flex: 1 1 110px;
-                min-width: 90px;
+                flex: 1 1 100px;
+                min-width: 80px;
                 height: 26px;
                 padding: 2px 8px;
                 font-size: 0.82em;
@@ -386,75 +387,24 @@
                 color: inherit;
             }
 
-            /* Prevent ANY prompt row from overflowing or clipping Edit/Toggle on mobile */
-            ${LIST_SELECTOR} ${PROMPT_SELECTOR} {
-                display: flex !important;
-                align-items: center !important;
-                gap: 4px !important;
-                max-width: 100% !important;
-                box-sizing: border-box !important;
-                overflow: hidden !important;
-            }
-            ${LIST_SELECTOR} ${PROMPT_SELECTOR} .completion_prompt_manager_prompt_name {
-                display: flex !important;
-                align-items: center !important;
-                gap: 4px !important;
-                flex: 1 1 0% !important;
-                min-width: 0 !important;
-                overflow: hidden !important;
-            }
-            ${LIST_SELECTOR} ${PROMPT_SELECTOR} .completion_prompt_manager_prompt_name a.prompt-manager-inspect-action {
-                display: block !important;
-                flex: 1 1 0% !important;
-                min-width: 0 !important;
-                overflow: hidden !important;
-                text-overflow: ellipsis !important;
-                white-space: nowrap !important;
-            }
-
-            /* Category Header Row (Zero Overflow on Mobile) */
+            /* Category Header Row (Uses ST's native row layout — no display override!) */
             ${LIST_SELECTOR} li.stpc-category-header {
-                display: flex !important;
-                align-items: center !important;
-                gap: 4px !important;
                 margin-top: 5px !important;
-                padding-left: 5px !important;
-                padding-right: 6px !important;
-                width: 100% !important;
-                max-width: 100% !important;
                 border-radius: 8px !important;
                 border: 1px solid rgba(167, 139, 250, 0.32) !important;
                 background: rgba(255, 255, 255, 0.045) !important;
                 box-sizing: border-box !important;
-                overflow: hidden !important;
             }
             ${LIST_SELECTOR} li.stpc-category-header.stpc-collapsed {
                 border-color: var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14)) !important;
                 background: rgba(255, 255, 255, 0.025) !important;
             }
-            ${LIST_SELECTOR} li.stpc-category-header .drag-handle {
-                position: static !important;
-                flex: 0 0 auto !important;
-                width: auto !important;
-                margin-right: 2px !important;
-            }
             ${LIST_SELECTOR} li.stpc-category-header .completion_prompt_manager_prompt_name {
                 font-weight: 700 !important;
-                display: flex !important;
-                align-items: center !important;
-                gap: 4px !important;
                 cursor: pointer !important;
                 min-width: 0 !important;
-                flex: 1 1 0% !important;
-                overflow: hidden !important;
             }
-            ${LIST_SELECTOR} li.stpc-category-header .completion_prompt_manager_prompt_name a.prompt-manager-inspect-action {
-                overflow: hidden !important;
-                text-overflow: ellipsis !important;
-                white-space: nowrap !important;
-                min-width: 0 !important;
-            }
-            /* Hide redundant decorative asterisk & token dash on category headers to save space */
+            /* Hide decorative asterisk & empty token dash on category headers to give mobile room */
             ${LIST_SELECTOR} li.stpc-category-header .fa-asterisk,
             ${LIST_SELECTOR} li.stpc-category-header .prompt-manager-marker,
             ${LIST_SELECTOR} li.stpc-category-header .completion_prompt_manager_prompt_tokens,
@@ -469,6 +419,7 @@
                 justify-content: center;
                 width: 18px;
                 height: 18px;
+                margin-right: 4px;
                 border-radius: 4px;
                 background: rgba(255, 255, 255, 0.08);
                 cursor: pointer;
@@ -484,6 +435,7 @@
                 display: inline-flex;
                 align-items: center;
                 padding: 0 5px;
+                margin-left: 4px;
                 border-radius: 99px;
                 font-size: 0.7em;
                 font-weight: 600;
@@ -492,7 +444,7 @@
                 flex-shrink: 0;
             }
 
-            /* Compact Inline Controls (Zero overflow on mobile) */
+            /* Compact Inline Controls */
             .stpc-cat-ctrl {
                 display: inline-flex !important;
                 align-items: center;
@@ -502,7 +454,7 @@
                 border-radius: 4px;
                 cursor: pointer;
                 opacity: 0.78;
-                font-size: 0.78em;
+                font-size: 0.8em;
                 flex-shrink: 0;
             }
             .stpc-cat-ctrl:hover {
@@ -516,9 +468,9 @@
             /* In Reorder Mode, show roomy Up/Down buttons and temporarily hide other row actions */
             ${LIST_SELECTOR}.stpc-reorder-mode .stpc-move-btn {
                 display: inline-flex !important;
-                width: 26px !important;
-                height: 24px !important;
-                font-size: 0.85em !important;
+                width: 24px !important;
+                height: 22px !important;
+                font-size: 0.84em !important;
                 opacity: 1 !important;
                 background: rgba(167, 139, 250, 0.18);
                 border: 1px solid rgba(167, 139, 250, 0.45);
@@ -532,13 +484,6 @@
             ${LIST_SELECTOR}.stpc-reorder-mode .completion_prompt_manager_prompt_tokens,
             ${LIST_SELECTOR}.stpc-reorder-mode .prompt_manager_prompt_tokens {
                 display: none !important;
-            }
-            ${LIST_SELECTOR} .prompt_manager_prompt_controls {
-                display: flex !important;
-                align-items: center !important;
-                gap: 4px !important;
-                flex: 0 0 auto !important;
-                margin-left: auto !important;
             }
 
             /* Disable transitions during drag for smoother mobile performance */
@@ -568,40 +513,43 @@
             .stpc-edit-folder-row {
                 display: flex;
                 align-items: center;
-                gap: 6px;
+                gap: 5px;
             }
             #stpc-edit-folder-select {
                 flex: 1 1 auto;
                 min-width: 0;
-                height: 30px;
-                padding: 2px 8px;
-                border-radius: 6px;
-                border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.2));
-                background: rgba(0, 0, 0, 0.35);
-                color: inherit;
-                font-size: 0.85em;
-            }
-            #stpc-edit-folder-pos {
-                flex: 0 0 auto;
                 height: 30px;
                 padding: 2px 6px;
                 border-radius: 6px;
                 border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.2));
                 background: rgba(0, 0, 0, 0.35);
                 color: inherit;
-                font-size: 0.82em;
+                font-size: 0.84em;
+            }
+            #stpc-edit-folder-pos {
+                flex: 0 0 auto;
+                height: 30px;
+                padding: 2px 5px;
+                border-radius: 6px;
+                border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.2));
+                background: rgba(0, 0, 0, 0.35);
+                color: inherit;
+                font-size: 0.8em;
             }
 
-            /* Child Prompts (Aligned cleanly inside container without overflowing right edge) */
+            /* Child Prompts (Indented cleanly inside container without overflowing right edge) */
             ${LIST_SELECTOR} li.stpc-child-prompt {
-                margin-left: 8px !important;
-                width: calc(100% - 8px) !important;
+                margin-left: 10px !important;
+                width: calc(100% - 10px) !important;
+                max-width: calc(100% - 10px) !important;
                 box-sizing: border-box !important;
                 border-left: 2px solid rgba(167, 139, 250, 0.35) !important;
                 border-radius: 6px !important;
             }
-            ${LIST_SELECTOR} li.stpc-hidden-child,
-            ${LIST_SELECTOR} li.stpc-hidden-search {
+
+            /* Hidden states (High specificity so collapse & search always work) */
+            ${LIST_SELECTOR} li.completion_prompt_manager_prompt.stpc-hidden-child,
+            ${LIST_SELECTOR} li.completion_prompt_manager_prompt.stpc-hidden-search {
                 display: none !important;
             }
         `;
@@ -626,10 +574,6 @@
         }
     }
 
-    /**
-     * Finds the exact prompt_order array currently displayed in the UI so new
-     * unboxed prompts or categories appear immediately in the right order bucket.
-     */
     function findActivePromptOrderArray(oai) {
         if (!Array.isArray(oai.prompt_order)) {
             oai.prompt_order = [];
@@ -644,7 +588,6 @@
                 : []
         );
 
-        // 1. Match whichever prompt_order entry has the most overlap with visible DOM rows
         if (visibleIds.size > 0) {
             let bestEntry = null;
             let bestScore = -1;
@@ -664,7 +607,6 @@
             }
         }
 
-        // 2. Fallback to SillyTavern's default global order bucket (character_id 100001)
         let defaultEntry = oai.prompt_order.find((e) => Number(e.character_id) === 100001);
         if (!defaultEntry) {
             defaultEntry = { character_id: 100001, order: [] };
@@ -677,7 +619,6 @@
         const ctx = getContextSafe();
         const oai = getOaiSettings();
 
-        // 1. Save active preset cleanly
         try {
             const pm = ctx?.getPresetManager?.('openai');
             if (pm && typeof pm.savePreset === 'function') {
@@ -692,7 +633,6 @@
 
         ctx?.saveSettingsDebounced?.();
 
-        // 2. Force SillyTavern Prompt Manager to re-render the list
         let refreshed = false;
         try {
             if (typeof ctx?.executeSlashCommandsWithOptions === 'function') {
@@ -703,7 +643,7 @@
                 refreshed = true;
             }
         } catch {
-            // /pm-render not available on older ST versions; use fallback below
+            // Fallback below
         }
 
         if (!refreshed) {
@@ -717,7 +657,7 @@
     }
 
     /* ========================================================================
-       CATEGORY ACTIONS (INSTANT COLLAPSE, BATCH TOGGLE, CREATE)
+       CATEGORY ACTIONS (INSTANT COLLAPSE, BATCH TOGGLE, MOVE, CREATE)
        ======================================================================== */
 
     function toggleCategoryCollapse(groupId) {
@@ -726,7 +666,6 @@
         map[groupId] = nextCollapsed;
         saveSettings();
 
-        // Fast O(k) in-place DOM toggle without rebuilding the whole list
         const listEl = document.querySelector(LIST_SELECTOR);
         if (!listEl) return;
         const { groups } = parseGroups(listEl);
@@ -814,11 +753,6 @@
         scheduleApply(80);
     }
 
-    /**
-     * Moves a single prompt up (-1) or down (+1) instantly in the DOM without
-     * dragging or reloading the preset. Skips collapsed/hidden rows so every
-     * tap visibly moves the prompt by 1 step.
-     */
     function moveSinglePrompt(listEl, li, direction) {
         if (!listEl || !li) return;
 
@@ -840,7 +774,6 @@
             } else {
                 let target = li.nextElementSibling;
                 if (!target) return;
-                // If stepping past a collapsed category header, jump past its hidden children
                 let after = target;
                 while (
                     after.nextElementSibling &&
@@ -857,7 +790,6 @@
             resumeObserver();
         }
 
-        // Update indentation/badges immediately without reloading the preset
         applyCategories();
     }
 
@@ -904,10 +836,8 @@
                     if (!targetGroup) return false;
 
                     if (position === 'top') {
-                        // Insert right below the category header
                         targetGroup.header.after(existingLi);
                     } else {
-                        // Insert at the bottom of the category
                         const visibleChildren = targetGroup.children.filter((c) => c !== existingLi);
                         const anchor = visibleChildren.length
                             ? visibleChildren[visibleChildren.length - 1]
@@ -915,7 +845,6 @@
                         anchor.after(existingLi);
                     }
 
-                    // Expand target folder so the moved prompt is immediately visible
                     const collapsedMap = getCollapsedMap();
                     collapsedMap[targetCategoryId] = false;
                     saveSettings();
@@ -986,8 +915,9 @@
         const promptTextarea = document.querySelector('#completion_prompt_manager_popup_entry_form_prompt');
         if (!promptTextarea) return;
 
-        // Only populate when the edit popup is actually visible
-        const popupRoot = promptTextarea.closest('.completion_prompt_manager_popup_entry, #completion_prompt_manager_popup, .popup, form') || promptTextarea.parentElement;
+        const popupRoot =
+            promptTextarea.closest('.completion_prompt_manager_popup_entry, #completion_prompt_manager_popup, .popup, form') ||
+            promptTextarea.parentElement;
         if (!popupRoot || popupRoot.offsetParent === null) return;
 
         const listEl = document.querySelector(LIST_SELECTOR);
@@ -995,7 +925,6 @@
 
         const { groups } = parseGroups(listEl);
 
-        // If editing a category header itself, hide the folder picker
         const currentCatId = editingPromptId ? getPromptCurrentCategoryId(editingPromptId) : '__KEEP__';
         let wrap = document.getElementById('stpc-edit-folder-wrap');
 
@@ -1028,7 +957,6 @@
                 </div>
             `;
 
-            // Insert cleanly right above the Prompt textarea label/block
             const promptBlock = promptTextarea.closest('.completion_prompt_manager_popup_entry_form_control') || promptTextarea.parentElement;
             if (promptBlock && promptBlock.parentElement) {
                 promptBlock.parentElement.insertBefore(wrap, promptBlock);
@@ -1089,7 +1017,6 @@
             select.value = currentCatId;
             select.dataset.initialFolder = currentCatId;
         } else {
-            // New prompt: default to keeping current spot unless user picks a folder
             const keepOpt = document.createElement('option');
             keepOpt.value = '__KEEP__';
             keepOpt.textContent = '— Choose folder (optional) —';
@@ -1098,7 +1025,6 @@
             select.dataset.initialFolder = '__KEEP__';
         }
 
-        // Hook Save button once so changing the dropdown + clicking Save moves the prompt automatically
         const saveBtn = document.querySelector('#completion_prompt_manager_popup_entry_form_save');
         if (saveBtn && saveBtn.dataset.stpcSaveBound !== '1') {
             saveBtn.dataset.stpcSaveBound = '1';
@@ -1115,7 +1041,6 @@
                 const nameInput = document.querySelector('#completion_prompt_manager_popup_entry_form_name');
                 const fallbackName = nameInput ? nameInput.value.trim() : '';
 
-                // Let SillyTavern finish saving the prompt first, then place it into the chosen folder
                 setTimeout(async () => {
                     const ok = await movePromptToCategory(promptIdToMove, targetId, fallbackName, position);
                     if (ok) {
@@ -1128,30 +1053,33 @@
     }
 
     function bindEditPopupHooks() {
-        // Capture which prompt is being opened (or null when creating a new prompt)
-        document.addEventListener('click', (e) => {
-            const target = e.target;
-            if (!target) return;
+        document.addEventListener(
+            'click',
+            (e) => {
+                const target = e.target;
+                if (!target) return;
 
-            const editTrigger = target.closest('.prompt-manager-edit-action, .prompt-manager-inspect-action');
-            if (editTrigger) {
-                const li = editTrigger.closest(PROMPT_SELECTOR);
-                if (li && !li.classList.contains('stpc-category-header')) {
-                    editingPromptId = li.getAttribute('data-pm-identifier');
-                } else if (li && editTrigger.classList.contains('prompt-manager-edit-action')) {
-                    editingPromptId = li.getAttribute('data-pm-identifier');
+                const editTrigger = target.closest('.prompt-manager-edit-action, .prompt-manager-inspect-action');
+                if (editTrigger) {
+                    const li = editTrigger.closest(PROMPT_SELECTOR);
+                    if (li && !li.classList.contains('stpc-category-header')) {
+                        editingPromptId = li.getAttribute('data-pm-identifier');
+                    } else if (li && editTrigger.classList.contains('prompt-manager-edit-action')) {
+                        editingPromptId = li.getAttribute('data-pm-identifier');
+                    }
+                    setTimeout(injectEditPopupFolderPicker, 60);
+                    setTimeout(injectEditPopupFolderPicker, 220);
+                    return;
                 }
-                setTimeout(injectEditPopupFolderPicker, 60);
-                setTimeout(injectEditPopupFolderPicker, 220);
-                return;
-            }
 
-            if (target.closest('#completion_prompt_manager_new_prompt, .completion_prompt_manager_popup_entry_form_new')) {
-                editingPromptId = null;
-                setTimeout(injectEditPopupFolderPicker, 60);
-                setTimeout(injectEditPopupFolderPicker, 220);
-            }
-        }, true);
+                if (target.closest('#completion_prompt_manager_new_prompt, .completion_prompt_manager_popup_entry_form_new')) {
+                    editingPromptId = null;
+                    setTimeout(injectEditPopupFolderPicker, 60);
+                    setTimeout(injectEditPopupFolderPicker, 220);
+                }
+            },
+            true
+        );
     }
 
     async function createNewCategory(rawName) {
@@ -1181,7 +1109,6 @@
             return;
         }
 
-        // Fallback: click SillyTavern's native New Prompt button
         const newBtn = document.querySelector('#completion_prompt_manager_new_prompt, .completion_prompt_manager_popup_entry_form_new');
         if (newBtn) {
             newBtn.click();
@@ -1445,7 +1372,6 @@
 
         const $list = $(listEl);
 
-        // Pre-pause observer immediately on touchstart/pointerdown of drag handle to prevent mobile lag
         const onHandleDown = (e) => {
             if (!e.target || !e.target.closest('.drag-handle')) return;
             isDragging = true;
@@ -1454,7 +1380,6 @@
             listEl.classList.add('stpc-dragging');
         };
         const onHandleRelease = () => {
-            // If user tapped without triggering sortstart/sortstop, safely restore after a tick
             setTimeout(() => {
                 if (isDragging && !document.querySelector('.ui-sortable-helper')) {
                     isDragging = false;
@@ -1470,7 +1395,6 @@
         window.addEventListener('pointercancel', onHandleRelease, { passive: true });
 
         $list.on('sortstart.stpc', function (_event, ui) {
-            // Pause observer for ALL drags (both normal prompts & category headers)
             isDragging = true;
             clearTimeout(renderTimer);
             pauseObserver();
@@ -1493,7 +1417,6 @@
                 header: item,
                 children: group.children,
             };
-            // Collapse children while dragging the header so dragging stays silky smooth
             for (const child of dragContext.children) {
                 child.classList.add('stpc-hidden-child');
             }
@@ -1658,8 +1581,6 @@
         if (!listEl) return;
 
         isApplying = true;
-        // CRITICAL: Disconnect observer BEFORE mutating DOM so our own changes
-        // never queue an async MutationObserver loop.
         pauseObserver();
 
         try {
@@ -1684,7 +1605,6 @@
                 header.classList.remove('stpc-child-prompt', 'stpc-hidden-child');
                 header.classList.toggle('stpc-collapsed', isCollapsed && !searchQuery);
 
-                // Inject header chevron & badge only once; update badge text in-place
                 const nameContainer = header.querySelector('.completion_prompt_manager_prompt_name');
                 if (nameContainer) {
                     let chevron = nameContainer.querySelector('.stpc-chevron');
@@ -1724,10 +1644,8 @@
                     badge.title = `${activeCount} enabled out of ${totalCount} prompts`;
                 }
 
-                // Inject compact header controls (Up, Down, Eye batch toggle, Box category) only once
                 const controls = header.querySelector('.prompt_manager_prompt_controls');
                 if (controls) {
-                    // Remove single-prompt controls if this row became a header
                     controls.querySelector('.stpc-prompt-box-btn')?.remove();
                     controls.querySelector('.stpc-prompt-up-btn')?.remove();
                     controls.querySelector('.stpc-prompt-down-btn')?.remove();
@@ -1789,7 +1707,6 @@
                     }
                 }
 
-                // Update children visibility & search state
                 let anyChildMatches = false;
                 const headerMatches = !searchQuery || getPromptName(header).toLowerCase().includes(searchQuery);
 
@@ -1812,7 +1729,7 @@
                 header.classList.toggle('stpc-hidden-search', Boolean(searchQuery && !headerMatches && !anyChildMatches));
             }
 
-            // 2. Decorate non-header prompts (add Up/Down + Box icons once + handle ungrouped search)
+            // 2. Decorate non-header prompts
             for (const li of items) {
                 if (headerSet.has(li)) continue;
 
@@ -1896,7 +1813,6 @@
         if (!containerObserver) {
             containerObserver = new MutationObserver((mutations) => {
                 if (isApplying || isDragging) return;
-                // Only react to structural DOM changes inside the prompt list/manager
                 for (const m of mutations) {
                     if (m.type === 'childList' && (m.addedNodes.length > 0 || m.removedNodes.length > 0)) {
                         scheduleApply(80);
@@ -1921,7 +1837,6 @@
 
         console.log(`[ST Prompt Categories] Loaded v${VERSION}`);
 
-        // Wait until #completion_prompt_manager exists in the DOM
         if (attachContainerObserver()) {
             scheduleApply(100);
         } else {
@@ -1933,7 +1848,6 @@
             }, 300);
         }
 
-        // Hook SillyTavern events if available
         const ctx = getContextSafe();
         if (ctx?.eventSource && ctx?.event_types) {
             ctx.eventSource.on(ctx.event_types.APP_READY, () => {
@@ -1947,7 +1861,6 @@
             }
         }
 
-        // Fallback listener for preset dropdown changes
         document.addEventListener('change', (e) => {
             if (e.target && e.target.id === 'settings_preset_openai') {
                 scheduleApply(200);
