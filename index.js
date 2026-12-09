@@ -1,8 +1,8 @@
 /**
- * SillyTavern Prompt Categories & Prompt Box (v2.0.0)
+ * SillyTavern Prompt Categories & Prompt Box (v2.1.0)
  * ============================================================================
- * Drop-in UI extension for SillyTavern's Chat Completion Prompt Manager.
- *
+ * Lightweight, mobile-friendly UI extension for SillyTavern's Chat Completion
+ * Prompt Manager.
  * Features:
  *   1. Lumiverse-style Collapsible Categories:
  *      - Automatically groups prompts under separator headers (===, ---, ###, 📂, 📁).
@@ -29,7 +29,7 @@
     'use strict';
 
     const MODULE_NAME = 'st_prompt_categories';
-    const VERSION = '2.0.0';
+    const VERSION = '2.1.0';
 
     const CONTAINER_SELECTOR = '#completion_prompt_manager';
     const LIST_SELECTOR = '#completion_prompt_manager_list';
@@ -41,7 +41,6 @@
         // Matches ===, ---, ###, ━━, ──, 📂, 📁 at the start of a prompt name
         headerPattern: '^(?:={3,}|-{3,}|#{2,}|━{2,}|─{2,}|📂|📁)',
         collapseByDefault: false,
-        showMoveButtons: true,
         cutOnBox: false,
         collapsedByPreset: {},
         boxedItems: [],
@@ -51,6 +50,7 @@
     let containerObserver = null;
     let renderTimer = null;
     let isApplying = false;
+    let isDragging = false;
     let searchQuery = '';
     let boxPanelOpen = false;
     let dragContext = null;
@@ -139,73 +139,12 @@
     }
 
     /* ========================================================================
-       DOM HELPERS FOR SILLYTAVERN PROMPT MANAGER
-       ======================================================================== */
-
-    function getPromptId(li) {
-        return li.getAttribute('data-pm-identifier') || getPromptName(li);
-    }
-
-    function getPromptName(li) {
-        const link = li.querySelector('.completion_prompt_manager_prompt_name a.prompt-manager-inspect-action');
-        if (link) return link.textContent.trim();
-
-        const nameContainer = li.querySelector('.completion_prompt_manager_prompt_name');
-        if (!nameContainer) return '';
-
-        // Exclude our injected chevron/badge text if already decorated
-        const clone = nameContainer.cloneNode(true);
-        clone.querySelectorAll('.stpc-chevron, .stpc-count-badge').forEach((n) => n.remove());
-        return clone.textContent.trim();
-    }
-
-    function isPromptEnabled(li) {
-        if (li.classList.contains('completion_prompt_manager_prompt_disabled')) return false;
-        const toggle = li.querySelector('.prompt-manager-toggle-action');
-        if (toggle) {
-            if (toggle.classList.contains('fa-toggle-off')) return false;
-            if (toggle.classList.contains('fa-toggle-on')) return true;
-        }
-        return true;
-    }
-
-    function isCategoryHeader(li) {
-        const name = getPromptName(li);
-        if (!name) return false;
-        try {
-            const regex = new RegExp(settings.headerPattern, 'i');
-            return regex.test(name);
-        } catch {
-            return /^(?:={3,}|-{3,}|#{2,})/.test(name);
-        }
-    }
-
-    function parseGroups(listEl) {
-        const items = Array.from(listEl.querySelectorAll(PROMPT_SELECTOR));
-        const groups = [];
-        let currentGroup = null;
-
-        for (const li of items) {
-            if (isCategoryHeader(li)) {
-                currentGroup = {
-                    id: getPromptId(li),
-                    header: li,
-                    children: [],
-                };
-                groups.push(currentGroup);
-            } else if (currentGroup) {
-                currentGroup.children.push(li);
-            }
-        }
-        return { items, groups };
-    }
-
-    /* ========================================================================
-       INJECTED STYLES (MOBILE-FRIENDLY LUMIVERSE DARK LOOK)
+       INJECTED STYLES (CLEAN, COMPACT MOBILE-FRIENDLY LUMIVERSE LOOK)
        ======================================================================== */
 
     function injectStyles() {
-        if (document.getElementById('stpc-styles')) return;
+        const existing = document.getElementById('stpc-styles');
+        if (existing) existing.remove();
         const style = document.createElement('style');
         style.id = 'stpc-styles';
         style.textContent = `
@@ -214,53 +153,53 @@
                 flex-wrap: wrap;
                 align-items: center;
                 gap: 5px;
-                padding: 7px 8px;
-                margin: 6px 0;
-                background: var(--SmartThemeBlurTintColor, rgba(20, 22, 28, 0.72));
-                border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14));
+                padding: 5px 6px;
+                margin: 5px 0;
+                background: rgba(255, 255, 255, 0.03);
+                border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.12));
                 border-radius: 8px;
             }
             #stpc-toolbar .stpc-search {
-                flex: 1 1 120px;
-                min-width: 110px;
-                height: 28px;
+                flex: 1 1 110px;
+                min-width: 90px;
+                height: 26px;
                 padding: 2px 8px;
-                font-size: 0.84em;
+                font-size: 0.82em;
                 border-radius: 6px;
-                border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.18));
-                background: rgba(0, 0, 0, 0.35);
+                border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.15));
+                background: rgba(0, 0, 0, 0.28);
                 color: inherit;
                 outline: none;
             }
             #stpc-toolbar .stpc-search:focus {
-                border-color: rgba(167, 139, 250, 0.7);
+                border-color: rgba(167, 139, 250, 0.65);
             }
             .stpc-btn {
                 display: inline-flex;
                 align-items: center;
                 justify-content: center;
                 gap: 4px;
-                height: 28px;
-                padding: 0 8px;
-                font-size: 0.78em;
+                height: 26px;
+                padding: 0 7px;
+                font-size: 0.76em;
                 font-weight: 600;
                 border-radius: 6px;
-                border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.18));
-                background: rgba(255, 255, 255, 0.06);
+                border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.15));
+                background: rgba(255, 255, 255, 0.05);
                 color: inherit;
                 cursor: pointer;
                 white-space: nowrap;
-                transition: background 0.15s ease, border-color 0.15s ease;
             }
             .stpc-btn:hover {
-                background: rgba(255, 255, 255, 0.15);
+                background: rgba(255, 255, 255, 0.13);
+            }
+            .stpc-btn-icon {
+                width: 26px;
+                padding: 0;
             }
             .stpc-btn-accent {
-                background: rgba(167, 139, 250, 0.22);
-                border-color: rgba(167, 139, 250, 0.55);
-            }
-            .stpc-btn-accent:hover {
-                background: rgba(167, 139, 250, 0.34);
+                background: rgba(167, 139, 250, 0.2);
+                border-color: rgba(167, 139, 250, 0.45);
             }
 
             /* Add Category Drawer */
@@ -268,36 +207,36 @@
                 display: none;
                 flex-wrap: wrap;
                 align-items: center;
-                gap: 6px;
-                padding: 7px 8px;
-                margin-bottom: 6px;
-                background: rgba(167, 139, 250, 0.09);
-                border: 1px solid rgba(167, 139, 250, 0.38);
+                gap: 5px;
+                padding: 6px;
+                margin-bottom: 5px;
+                background: rgba(167, 139, 250, 0.07);
+                border: 1px solid rgba(167, 139, 250, 0.35);
                 border-radius: 8px;
             }
             #stpc-add-bar.open {
                 display: flex;
             }
             #stpc-add-bar input {
-                flex: 1 1 140px;
-                height: 28px;
+                flex: 1 1 130px;
+                height: 26px;
                 padding: 2px 8px;
                 border-radius: 6px;
-                border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.2));
-                background: rgba(0, 0, 0, 0.35);
+                border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.18));
+                background: rgba(0, 0, 0, 0.3);
                 color: inherit;
-                font-size: 0.84em;
+                font-size: 0.82em;
             }
 
             /* Prompt Box Panel */
             #stpc-box-panel {
                 display: none;
                 flex-direction: column;
-                gap: 7px;
-                padding: 9px 10px;
-                margin-bottom: 6px;
-                background: rgba(167, 139, 250, 0.08);
-                border: 1px solid rgba(167, 139, 250, 0.42);
+                gap: 6px;
+                padding: 8px;
+                margin-bottom: 5px;
+                background: rgba(167, 139, 250, 0.07);
+                border: 1px solid rgba(167, 139, 250, 0.38);
                 border-radius: 8px;
             }
             #stpc-box-panel.open {
@@ -309,21 +248,21 @@
                 align-items: center;
                 justify-content: space-between;
                 gap: 6px;
-                font-size: 0.84em;
+                font-size: 0.82em;
                 font-weight: 700;
             }
             .stpc-box-options {
                 display: flex;
                 align-items: center;
                 gap: 6px;
-                font-size: 0.78em;
+                font-size: 0.76em;
                 opacity: 0.85;
             }
             .stpc-box-items {
                 display: flex;
                 flex-direction: column;
-                gap: 5px;
-                max-height: 220px;
+                gap: 4px;
+                max-height: 200px;
                 overflow-y: auto;
             }
             .stpc-box-item {
@@ -331,11 +270,11 @@
                 align-items: center;
                 justify-content: space-between;
                 gap: 6px;
-                padding: 6px 8px;
+                padding: 5px 7px;
                 border-radius: 6px;
-                background: rgba(0, 0, 0, 0.3);
-                border: 1px solid rgba(255, 255, 255, 0.11);
-                font-size: 0.82em;
+                background: rgba(0, 0, 0, 0.28);
+                border: 1px solid rgba(255, 255, 255, 0.1);
+                font-size: 0.8em;
             }
             .stpc-box-item-info {
                 flex: 1;
@@ -348,20 +287,20 @@
                 white-space: nowrap;
             }
             .stpc-box-item-meta {
-                font-size: 0.8em;
-                opacity: 0.7;
+                font-size: 0.78em;
+                opacity: 0.68;
             }
             .stpc-box-badge {
                 display: inline-flex;
                 align-items: center;
                 justify-content: center;
-                min-width: 17px;
-                height: 17px;
-                padding: 0 5px;
+                min-width: 16px;
+                height: 16px;
+                padding: 0 4px;
                 border-radius: 99px;
                 background: rgba(167, 139, 250, 0.9);
                 color: #111;
-                font-size: 0.76em;
+                font-size: 0.74em;
                 font-weight: 700;
             }
             .stpc-box-badge.empty {
@@ -369,23 +308,39 @@
                 color: inherit;
             }
 
-            /* Category Header Row */
+            /* Category Header Row (Zero Overflow on Mobile) */
             ${LIST_SELECTOR} li.stpc-category-header {
-                margin-top: 6px !important;
-                border-radius: 9px !important;
-                border: 1px solid rgba(167, 139, 250, 0.38) !important;
-                background: linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.03) 100%) !important;
+                margin-top: 5px !important;
+                border-radius: 8px !important;
+                border: 1px solid rgba(167, 139, 250, 0.32) !important;
+                background: rgba(255, 255, 255, 0.045) !important;
+                box-sizing: border-box !important;
+                overflow: hidden !important;
             }
             ${LIST_SELECTOR} li.stpc-category-header.stpc-collapsed {
-                border-color: var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.16)) !important;
+                border-color: var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14)) !important;
+                background: rgba(255, 255, 255, 0.025) !important;
             }
             ${LIST_SELECTOR} li.stpc-category-header .completion_prompt_manager_prompt_name {
                 font-weight: 700 !important;
                 display: flex !important;
                 align-items: center !important;
-                gap: 4px !important;
+                gap: 5px !important;
                 cursor: pointer !important;
                 min-width: 0 !important;
+                flex: 1 1 auto !important;
+                overflow: hidden !important;
+            }
+            ${LIST_SELECTOR} li.stpc-category-header .completion_prompt_manager_prompt_name a.prompt-manager-inspect-action {
+                overflow: hidden !important;
+                text-overflow: ellipsis !important;
+                white-space: nowrap !important;
+                min-width: 0 !important;
+            }
+            /* Hide redundant decorative asterisk & token dash on category headers to save space */
+            ${LIST_SELECTOR} li.stpc-category-header .prompt-manager-marker,
+            ${LIST_SELECTOR} li.stpc-category-header .completion_prompt_manager_prompt_tokens {
+                display: none !important;
             }
 
             /* Chevron & Count Badge */
@@ -393,59 +348,60 @@
                 display: inline-flex;
                 align-items: center;
                 justify-content: center;
-                width: 20px;
-                height: 20px;
-                border-radius: 5px;
-                background: rgba(255, 255, 255, 0.08);
+                width: 18px;
+                height: 18px;
+                border-radius: 4px;
+                background: rgba(255, 255, 255, 0.07);
                 cursor: pointer;
-                font-size: 0.8em;
+                font-size: 0.72em;
                 flex-shrink: 0;
-                transition: transform 0.15s ease, background 0.15s ease;
+                transition: transform 0.12s ease;
             }
             .stpc-category-header:not(.stpc-collapsed) .stpc-chevron {
                 transform: rotate(90deg);
-                background: rgba(167, 139, 250, 0.28);
+                background: rgba(167, 139, 250, 0.25);
             }
             .stpc-count-badge {
                 display: inline-flex;
                 align-items: center;
-                padding: 1px 6px;
-                margin-left: 4px;
+                padding: 1px 5px;
                 border-radius: 99px;
-                font-size: 0.72em;
+                font-size: 0.7em;
                 font-weight: 600;
-                background: rgba(255, 255, 255, 0.1);
-                opacity: 0.85;
+                background: rgba(255, 255, 255, 0.09);
+                opacity: 0.8;
                 flex-shrink: 0;
             }
 
-            /* Inline Controls (Box, Eye, Up/Down) */
+            /* Compact Inline Controls (Eye & Box only - no overflow) */
             .stpc-cat-ctrl {
                 display: inline-flex !important;
                 align-items: center;
                 justify-content: center;
-                width: 20px;
-                height: 20px;
+                width: 18px;
+                height: 18px;
                 border-radius: 4px;
                 cursor: pointer;
-                opacity: 0.72;
-                font-size: 0.82em;
-                transition: opacity 0.12s ease, background 0.12s ease;
+                opacity: 0.68;
+                font-size: 0.78em;
+                flex-shrink: 0;
             }
             .stpc-cat-ctrl:hover {
                 opacity: 1;
-                background: rgba(255, 255, 255, 0.14);
+                background: rgba(255, 255, 255, 0.12);
             }
             ${LIST_SELECTOR} .prompt_manager_prompt_controls {
                 display: flex !important;
                 align-items: center !important;
-                gap: 3px !important;
-                flex-wrap: nowrap !important;
+                gap: 4px !important;
+                flex-shrink: 0 !important;
             }
 
-            /* Child Prompts inside Category */
+            /* Child Prompts (Aligned cleanly inside container without overflowing right edge) */
             ${LIST_SELECTOR} li.stpc-child-prompt {
-                margin-left: 12px !important;
+                margin-left: 10px !important;
+                width: calc(100% - 10px) !important;
+                box-sizing: border-box !important;
                 border-left: 2px solid rgba(167, 139, 250, 0.35) !important;
                 border-radius: 6px !important;
             }
@@ -566,15 +522,31 @@
     }
 
     /* ========================================================================
-       CATEGORY ACTIONS (COLLAPSE, BATCH TOGGLE, MOVE, CREATE)
+       CATEGORY ACTIONS (INSTANT COLLAPSE, BATCH TOGGLE, CREATE)
        ======================================================================== */
 
     function toggleCategoryCollapse(groupId) {
         const map = getCollapsedMap();
-        const currentlyCollapsed = map[groupId] ?? settings.collapseByDefault;
-        map[groupId] = !currentlyCollapsed;
+        const nextCollapsed = !(map[groupId] ?? settings.collapseByDefault);
+        map[groupId] = nextCollapsed;
         saveSettings();
-        applyCategories();
+
+        // Fast O(k) in-place DOM toggle without rebuilding the whole list
+        const listEl = document.querySelector(LIST_SELECTOR);
+        if (!listEl) return;
+        const { groups } = parseGroups(listEl);
+        const group = groups.find((g) => g.id === groupId);
+        if (!group) return;
+
+        pauseObserver();
+        try {
+            group.header.classList.toggle('stpc-collapsed', nextCollapsed && !searchQuery);
+            for (const child of group.children) {
+                child.classList.toggle('stpc-hidden-child', nextCollapsed && !searchQuery);
+            }
+        } finally {
+            resumeObserver();
+        }
     }
 
     function setAllCollapsed(collapsed) {
@@ -582,11 +554,20 @@
         if (!listEl) return;
         const { groups } = parseGroups(listEl);
         const map = getCollapsedMap();
-        for (const g of groups) {
-            map[g.id] = collapsed;
+
+        pauseObserver();
+        try {
+            for (const g of groups) {
+                map[g.id] = collapsed;
+                g.header.classList.toggle('stpc-collapsed', collapsed && !searchQuery);
+                for (const child of g.children) {
+                    child.classList.toggle('stpc-hidden-child', collapsed && !searchQuery);
+                }
+            }
+        } finally {
+            resumeObserver();
         }
         saveSettings();
-        applyCategories();
     }
 
     function batchToggleCategory(group) {
@@ -600,35 +581,7 @@
                 if (toggleBtn) toggleBtn.click();
             }
         }
-        scheduleApply(80);
-    }
-
-    function moveCategory(listEl, groupIndex, direction) {
-        const { groups } = parseGroups(listEl);
-        const targetIndex = groupIndex + direction;
-        if (targetIndex < 0 || targetIndex >= groups.length) return;
-
-        const movingGroup = groups[groupIndex];
-        const targetGroup = groups[targetIndex];
-        const nodesToMove = [movingGroup.header, ...movingGroup.children];
-
-        if (direction < 0) {
-            const anchor = targetGroup.header;
-            for (const node of nodesToMove) {
-                listEl.insertBefore(node, anchor);
-            }
-        } else {
-            const lastNode = targetGroup.children.length
-                ? targetGroup.children[targetGroup.children.length - 1]
-                : targetGroup.header;
-            const afterNode = lastNode.nextSibling;
-            for (const node of nodesToMove) {
-                listEl.insertBefore(node, afterNode);
-            }
-        }
-
-        triggerSortableUpdate(listEl, movingGroup.header);
-        scheduleApply(60);
+        scheduleApply(120);
     }
 
     async function createNewCategory(rawName) {
@@ -673,256 +626,7 @@
     }
 
     /* ========================================================================
-       PROMPT BOX (STASH & UNBOX ACROSS PRESETS)
-       ======================================================================== */
-
-    function extractPromptRecord(li) {
-        const id = getPromptId(li);
-        const name = getPromptName(li);
-        const enabled = isPromptEnabled(li);
-        const oai = getOaiSettings();
-
-        if (oai && Array.isArray(oai.prompts)) {
-            const found = oai.prompts.find((p) => p.identifier === id);
-            if (found) {
-                return {
-                    ...structuredClone(found),
-                    enabled,
-                };
-            }
-        }
-
-        return {
-            identifier: id,
-            name,
-            role: 'system',
-            content: '',
-            system_prompt: false,
-            marker: false,
-            injection_position: 0,
-            injection_depth: 4,
-            injection_order: 100,
-            forbid_overrides: false,
-            enabled,
-        };
-    }
-
-    async function removeIdentifiersFromCurrentPreset(identifiers) {
-        const oai = getOaiSettings();
-        if (!oai || !Array.isArray(oai.prompts)) return;
-
-        const idSet = new Set(identifiers);
-        // Only remove non-system, non-marker prompts from oai.prompts
-        oai.prompts = oai.prompts.filter((p) => !idSet.has(p.identifier) || p.system_prompt || p.marker);
-
-        if (Array.isArray(oai.prompt_order)) {
-            for (const entry of oai.prompt_order) {
-                if (Array.isArray(entry.order)) {
-                    entry.order = entry.order.filter((o) => !idSet.has(o.identifier));
-                }
-            }
-        }
-        await persistAndRefreshPromptManager();
-    }
-
-    async function boxSinglePrompt(li) {
-        const record = extractPromptRecord(li);
-        settings.boxedItems.push({
-            boxId: 'box_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
-            type: 'prompt',
-            label: record.name || 'Unnamed Prompt',
-            sourcePreset: getCurrentPresetKey(),
-            prompts: [record],
-        });
-        saveSettings();
-        renderBoxPanel();
-
-        if (settings.cutOnBox && !record.system_prompt && !record.marker) {
-            await removeIdentifiersFromCurrentPreset([record.identifier]);
-            notify(`Cut & Boxed "${record.name}"`, 'success');
-        } else {
-            notify(`Boxed "${record.name}"`, 'success');
-        }
-    }
-
-    async function boxCategoryGroup(group) {
-        const headerRec = extractPromptRecord(group.header);
-        const childRecs = group.children.map((c) => extractPromptRecord(c));
-        const allRecs = [headerRec, ...childRecs];
-
-        settings.boxedItems.push({
-            boxId: 'box_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
-            type: 'category',
-            label: headerRec.name || 'Unnamed Category',
-            sourcePreset: getCurrentPresetKey(),
-            prompts: allRecs,
-        });
-        saveSettings();
-        renderBoxPanel();
-
-        if (settings.cutOnBox) {
-            const removableIds = allRecs
-                .filter((r) => !r.system_prompt && !r.marker)
-                .map((r) => r.identifier);
-            if (removableIds.length) {
-                await removeIdentifiersFromCurrentPreset(removableIds);
-            }
-            notify(`Cut & Boxed category "${headerRec.name}" (${childRecs.length} toggles)`, 'success');
-        } else {
-            notify(`Boxed category "${headerRec.name}" (${childRecs.length} toggles)`, 'success');
-        }
-    }
-
-    async function injectPromptsIntoCurrentPreset(promptRecords) {
-        const oai = getOaiSettings();
-        if (!oai || !Array.isArray(oai.prompts)) {
-            notify('Could not read active Chat Completion preset.', 'error');
-            return false;
-        }
-
-        const activeOrder = findActivePromptOrderArray(oai);
-
-        for (const rec of promptRecords) {
-            const newId = 'stpc_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
-            const clone = {
-                ...structuredClone(rec),
-                identifier: newId,
-                system_prompt: false,
-                marker: false,
-            };
-            delete clone.enabled;
-
-            oai.prompts.push(clone);
-            activeOrder.push({
-                identifier: newId,
-                enabled: rec.enabled !== false,
-            });
-        }
-
-        await persistAndRefreshPromptManager();
-        return true;
-    }
-
-    async function unboxItem(boxId, keepInBox = false) {
-        const idx = settings.boxedItems.findIndex((b) => b.boxId === boxId);
-        if (idx === -1) return;
-        const item = settings.boxedItems[idx];
-
-        const ok = await injectPromptsIntoCurrentPreset(item.prompts);
-        if (!ok) return;
-
-        if (!keepInBox) {
-            settings.boxedItems.splice(idx, 1);
-            saveSettings();
-        }
-        renderBoxPanel();
-        notify(`Unboxed "${item.label}" into "${getCurrentPresetKey()}"`, 'success');
-    }
-
-    async function unboxAllItems(keepInBox = false) {
-        if (!settings.boxedItems.length) return;
-        const allRecords = settings.boxedItems.flatMap((b) => b.prompts);
-        const count = settings.boxedItems.length;
-
-        const ok = await injectPromptsIntoCurrentPreset(allRecords);
-        if (!ok) return;
-
-        if (!keepInBox) {
-            settings.boxedItems = [];
-            saveSettings();
-        }
-        renderBoxPanel();
-        notify(`Unboxed ${count} item(s) into "${getCurrentPresetKey()}"`, 'success');
-    }
-
-    function removeBoxedItem(boxId) {
-        settings.boxedItems = settings.boxedItems.filter((b) => b.boxId !== boxId);
-        saveSettings();
-        renderBoxPanel();
-    }
-
-    function renderBoxPanel() {
-        const badge = document.getElementById('stpc-box-badge');
-        const panel = document.getElementById('stpc-box-panel');
-        const list = document.getElementById('stpc-box-items');
-        const cutCheckbox = document.getElementById('stpc-cut-on-box');
-        const items = settings.boxedItems || [];
-
-        if (badge) {
-            badge.textContent = String(items.length);
-            badge.classList.toggle('empty', items.length === 0);
-        }
-        if (cutCheckbox) {
-            cutCheckbox.checked = Boolean(settings.cutOnBox);
-        }
-        if (!panel || !list) return;
-
-        panel.classList.toggle('open', boxPanelOpen);
-        list.innerHTML = '';
-
-        if (!items.length) {
-            const empty = document.createElement('div');
-            empty.style.cssText = 'opacity:0.72; font-size:0.8em; text-align:center; padding:8px;';
-            empty.textContent = 'Box is empty. Tap the 📦 icon on any toggle or category, switch presets, then click Unbox.';
-            list.appendChild(empty);
-            return;
-        }
-
-        for (const item of items) {
-            const row = document.createElement('div');
-            row.className = 'stpc-box-item';
-
-            const info = document.createElement('div');
-            info.className = 'stpc-box-item-info';
-
-            const nameEl = document.createElement('div');
-            nameEl.className = 'stpc-box-item-name';
-            nameEl.textContent = (item.type === 'category' ? '📂 ' : '📄 ') + item.label;
-
-            const metaEl = document.createElement('div');
-            metaEl.className = 'stpc-box-item-meta';
-            const countTxt = item.type === 'category' ? `${Math.max(0, item.prompts.length - 1)} toggles • ` : '';
-            metaEl.textContent = `${countTxt}From: ${item.sourcePreset}`;
-
-            info.appendChild(nameEl);
-            info.appendChild(metaEl);
-
-            const actions = document.createElement('div');
-            actions.style.cssText = 'display:flex; gap:4px; flex-shrink:0;';
-
-            const unboxBtn = document.createElement('button');
-            unboxBtn.type = 'button';
-            unboxBtn.className = 'stpc-btn stpc-btn-accent';
-            unboxBtn.textContent = 'Unbox';
-            unboxBtn.title = 'Unbox into current preset and remove from Box';
-            unboxBtn.addEventListener('click', () => unboxItem(item.boxId, false));
-
-            const copyBtn = document.createElement('button');
-            copyBtn.type = 'button';
-            copyBtn.className = 'stpc-btn';
-            copyBtn.textContent = '+Copy';
-            copyBtn.title = 'Unbox into current preset and keep in Box';
-            copyBtn.addEventListener('click', () => unboxItem(item.boxId, true));
-
-            const delBtn = document.createElement('button');
-            delBtn.type = 'button';
-            delBtn.className = 'stpc-btn';
-            delBtn.textContent = '✕';
-            delBtn.title = 'Remove from Box';
-            delBtn.addEventListener('click', () => removeBoxedItem(item.boxId));
-
-            actions.appendChild(unboxBtn);
-            actions.appendChild(copyBtn);
-            actions.appendChild(delBtn);
-
-            row.appendChild(info);
-            row.appendChild(actions);
-            list.appendChild(row);
-        }
-    }
-
-    /* ========================================================================
-       WHOLE-CATEGORY DRAG & DROP HOOK
+       WHOLE-CATEGORY & PROMPT DRAG & DROP HOOK (ZERO-FREEZE)
        ======================================================================== */
 
     function bindSortableHooks(listEl) {
@@ -933,44 +637,56 @@
         const $list = $(listEl);
 
         $list.on('sortstart.stpc', function (_event, ui) {
+            // Pause observer for ALL drags (both normal prompts & category headers)
+            isDragging = true;
+            clearTimeout(renderTimer);
+            pauseObserver();
+
             const item = ui?.item?.[0];
             if (!item || !item.classList.contains('stpc-category-header')) {
                 dragContext = null;
                 return;
             }
+
             const { groups } = parseGroups(listEl);
             const group = groups.find((g) => g.header === item);
             if (!group) {
                 dragContext = null;
                 return;
             }
+
             dragContext = {
                 header: item,
                 children: group.children,
             };
+            // Collapse children while dragging the header so dragging stays silky smooth
             for (const child of dragContext.children) {
                 child.classList.add('stpc-hidden-child');
             }
         });
 
         $list.on('sortstop.stpc', function () {
-            if (!dragContext) return;
-            const { header, children } = dragContext;
-            dragContext = null;
+            isDragging = false;
 
-            let anchor = header;
-            for (const child of children) {
-                anchor.after(child);
-                anchor = child;
+            if (dragContext) {
+                const { header, children } = dragContext;
+                dragContext = null;
+
+                let anchor = header;
+                for (const child of children) {
+                    anchor.after(child);
+                    anchor = child;
+                }
+                triggerSortableUpdate(listEl, header);
             }
 
-            triggerSortableUpdate(listEl, header);
-            scheduleApply(60);
+            resumeObserver();
+            scheduleApply(80);
         });
     }
 
     /* ========================================================================
-       TOOLBAR UI (AUTO-REINJECTED IF SILLYTAVERN REBUILDS THE CONTAINER)
+       TOOLBAR UI (COMPACT SINGLE-FLOW BAR)
        ======================================================================== */
 
     function ensureToolbar(listEl) {
@@ -982,7 +698,6 @@
             return;
         }
 
-        // Remove stale copies if any exist elsewhere
         document.getElementById('stpc-toolbar')?.remove();
         document.getElementById('stpc-box-panel')?.remove();
         document.getElementById('stpc-add-bar')?.remove();
@@ -990,13 +705,20 @@
         toolbar = document.createElement('div');
         toolbar.id = 'stpc-toolbar';
         toolbar.innerHTML = `
-            <input type="text" class="stpc-search" id="stpc-search-input" placeholder="Filter prompts..." />
-            <button type="button" class="stpc-btn" id="stpc-expand-all" title="Expand all categories">Expand</button>
-            <button type="button" class="stpc-btn" id="stpc-collapse-all" title="Collapse all categories">Collapse</button>
-            <button type="button" class="stpc-btn" id="stpc-box-toggle" title="Open Prompt Box to move toggles between presets">
-                📦 Box <span class="stpc-box-badge empty" id="stpc-box-badge">0</span>
+            <input type="text" class="stpc-search" id="stpc-search-input" placeholder="Search..." />
+            <button type="button" class="stpc-btn stpc-btn-icon" id="stpc-expand-all" title="Expand all categories">
+                <i class="fa-solid fa-angles-down"></i>
             </button>
-            <button type="button" class="stpc-btn stpc-btn-accent" id="stpc-add-cat-toggle" title="Create a new category header">+ Category</button>
+            <button type="button" class="stpc-btn stpc-btn-icon" id="stpc-collapse-all" title="Collapse all categories">
+                <i class="fa-solid fa-angles-up"></i>
+            </button>
+            <button type="button" class="stpc-btn" id="stpc-box-toggle" title="Open Prompt Box">
+                <i class="fa-solid fa-box-archive"></i>
+                <span class="stpc-box-badge empty" id="stpc-box-badge">0</span>
+            </button>
+            <button type="button" class="stpc-btn stpc-btn-accent" id="stpc-add-cat-toggle" title="Create a new category">
+                <i class="fa-solid fa-folder-plus"></i>
+            </button>
         `;
 
         const boxPanel = document.createElement('div');
@@ -1077,16 +799,19 @@
     }
 
     /* ========================================================================
-       MAIN DECORATION PASS
+       MAIN DECORATION PASS (LIGHTWEIGHT & NON-REENTRANT)
        ======================================================================== */
 
     function applyCategories() {
-        if (isApplying || !settings?.enabled) return;
+        if (isApplying || isDragging || !settings?.enabled) return;
 
         const listEl = document.querySelector(LIST_SELECTOR);
         if (!listEl) return;
 
         isApplying = true;
+        // CRITICAL: Disconnect observer BEFORE mutating DOM so our own changes
+        // never queue an async MutationObserver loop.
+        pauseObserver();
 
         try {
             ensureToolbar(listEl);
@@ -1095,47 +820,37 @@
 
             const { items, groups } = parseGroups(listEl);
             const collapsedMap = getCollapsedMap();
+            const headerSet = new Set(groups.map((g) => g.header));
+            const childSet = new Set();
 
-            // Strip previous decorations before re-applying cleanly
-            for (const li of items) {
-                li.classList.remove(
-                    'stpc-category-header',
-                    'stpc-collapsed',
-                    'stpc-child-prompt',
-                    'stpc-hidden-child',
-                    'stpc-hidden-search'
-                );
-                li.querySelectorAll('.stpc-chevron, .stpc-count-badge, .stpc-cat-ctrl').forEach((el) => el.remove());
-            }
-
-            // Decorate every category group
-            groups.forEach((group, groupIdx) => {
+            // 1. Decorate category headers & their children
+            for (const group of groups) {
                 const header = group.header;
                 const isCollapsed = collapsedMap[group.id] ?? settings.collapseByDefault;
                 const activeCount = group.children.filter((c) => isPromptEnabled(c)).length;
                 const totalCount = group.children.length;
 
                 header.classList.add('stpc-category-header');
-                if (isCollapsed && !searchQuery) {
-                    header.classList.add('stpc-collapsed');
-                }
+                header.classList.remove('stpc-child-prompt', 'stpc-hidden-child');
+                header.classList.toggle('stpc-collapsed', isCollapsed && !searchQuery);
 
-                // Inject chevron & count badge into name container
+                // Inject header chevron & badge only once; update badge text in-place
                 const nameContainer = header.querySelector('.completion_prompt_manager_prompt_name');
                 if (nameContainer) {
-                    const chevron = document.createElement('span');
-                    chevron.className = 'stpc-chevron';
+                    let chevron = nameContainer.querySelector('.stpc-chevron');
+                    if (!chevron) {
+                        chevron = document.createElement('span');
+                        chevron.className = 'stpc-chevron';
+                        chevron.textContent = '▸';
+                        chevron.addEventListener('click', (e) => {
+                            e.stopPropagation();
+                            e.preventDefault();
+                            toggleCategoryCollapse(getPromptId(header));
+                        });
+                        nameContainer.prepend(chevron);
+                    }
                     chevron.title = isCollapsed ? 'Expand category' : 'Collapse category';
-                    chevron.textContent = '▸';
-                    chevron.addEventListener('click', (e) => {
-                        e.stopPropagation();
-                        e.preventDefault();
-                        toggleCategoryCollapse(group.id);
-                    });
-                    nameContainer.prepend(chevron);
 
-                    // Clicking the header name link toggles collapse instead of opening the editor
-                    // (Users can still click the native ✏️ pencil icon to edit the header prompt)
                     const nameLink = nameContainer.querySelector('a.prompt-manager-inspect-action');
                     if (nameLink && nameLink.dataset.stpcBound !== '1') {
                         nameLink.dataset.stpcBound = '1';
@@ -1143,147 +858,153 @@
                             if (header.classList.contains('stpc-category-header')) {
                                 e.stopPropagation();
                                 e.preventDefault();
-                                toggleCategoryCollapse(group.id);
+                                toggleCategoryCollapse(getPromptId(header));
                             }
                         }, true);
                     }
 
-                    const badge = document.createElement('span');
-                    badge.className = 'stpc-count-badge';
+                    let badge = nameContainer.querySelector('.stpc-count-badge');
+                    if (!badge) {
+                        badge = document.createElement('span');
+                        badge.className = 'stpc-count-badge';
+                        nameContainer.appendChild(badge);
+                    }
                     badge.textContent = `${activeCount}/${totalCount}`;
-                    badge.title = `${activeCount} enabled out of ${totalCount} toggles`;
-                    nameContainer.appendChild(badge);
                 }
 
-                // Inject category controls (Up, Down, Eye batch toggle, Box category)
+                // Inject compact header controls (Eye batch toggle + Box category) only once
                 const controls = header.querySelector('.prompt_manager_prompt_controls');
                 if (controls) {
-                    const boxCatBtn = document.createElement('span');
-                    boxCatBtn.className = 'stpc-cat-ctrl fa-solid fa-box-archive';
-                    boxCatBtn.title = 'Box entire category (move to another preset)';
-                    boxCatBtn.addEventListener('click', (e) => {
-                        e.stopPropagation();
-                        e.preventDefault();
-                        boxCategoryGroup(group);
-                    });
-                    controls.prepend(boxCatBtn);
+                    // Remove single-prompt box button if this row became a header
+                    controls.querySelector('.stpc-prompt-box-btn')?.remove();
 
-                    const batchBtn = document.createElement('span');
-                    batchBtn.className = 'stpc-cat-ctrl fa-solid ' + (activeCount > 0 ? 'fa-eye' : 'fa-eye-slash');
-                    batchBtn.title = activeCount > 0 ? 'Disable all toggles in category' : 'Enable all toggles in category';
-                    batchBtn.addEventListener('click', (e) => {
-                        e.stopPropagation();
-                        e.preventDefault();
-                        batchToggleCategory(group);
-                    });
-                    controls.prepend(batchBtn);
-
-                    if (settings.showMoveButtons) {
-                        const downBtn = document.createElement('span');
-                        downBtn.className = 'stpc-cat-ctrl fa-solid fa-arrow-down';
-                        downBtn.title = 'Move entire category down';
-                        downBtn.addEventListener('click', (e) => {
+                    let boxCatBtn = controls.querySelector('.stpc-cat-box-btn');
+                    if (!boxCatBtn) {
+                        boxCatBtn = document.createElement('span');
+                        boxCatBtn.className = 'stpc-cat-ctrl stpc-cat-box-btn fa-solid fa-box-archive';
+                        boxCatBtn.title = 'Box entire category';
+                        boxCatBtn.addEventListener('click', (e) => {
                             e.stopPropagation();
                             e.preventDefault();
-                            moveCategory(listEl, groupIdx, 1);
+                            const latest = parseGroups(listEl).groups.find((g) => g.header === header);
+                            if (latest) boxCategoryGroup(latest);
                         });
-                        controls.prepend(downBtn);
-
-                        const upBtn = document.createElement('span');
-                        upBtn.className = 'stpc-cat-ctrl fa-solid fa-arrow-up';
-                        upBtn.title = 'Move entire category up';
-                        upBtn.addEventListener('click', (e) => {
-                            e.stopPropagation();
-                            e.preventDefault();
-                            moveCategory(listEl, groupIdx, -1);
-                        });
-                        controls.prepend(upBtn);
+                        controls.prepend(boxCatBtn);
                     }
+
+                    let batchBtn = controls.querySelector('.stpc-cat-eye-btn');
+                    if (!batchBtn) {
+                        batchBtn = document.createElement('span');
+                        batchBtn.className = 'stpc-cat-ctrl stpc-cat-eye-btn fa-solid';
+                        batchBtn.addEventListener('click', (e) => {
+                            e.stopPropagation();
+                            e.preventDefault();
+                            const latest = parseGroups(listEl).groups.find((g) => g.header === header);
+                            if (latest) batchToggleCategory(latest);
+                        });
+                        controls.prepend(batchBtn);
+                    }
+                    batchBtn.classList.toggle('fa-eye', activeCount > 0);
+                    batchBtn.classList.toggle('fa-eye-slash', activeCount === 0);
+                    batchBtn.title = activeCount > 0 ? 'Disable all in category' : 'Enable all in category';
                 }
 
-                // Apply collapse / search visibility to children
+                // Update children visibility & search state
                 let anyChildMatches = false;
                 const headerMatches = !searchQuery || getPromptName(header).toLowerCase().includes(searchQuery);
 
                 for (const child of group.children) {
+                    childSet.add(child);
                     child.classList.add('stpc-child-prompt');
+                    child.classList.remove('stpc-category-header', 'stpc-collapsed');
+
                     const childMatches = !searchQuery || headerMatches || getPromptName(child).toLowerCase().includes(searchQuery);
-
                     if (searchQuery) {
-                        if (!childMatches) {
-                            child.classList.add('stpc-hidden-search');
-                        } else {
-                            anyChildMatches = true;
-                        }
-                    } else if (isCollapsed) {
-                        child.classList.add('stpc-hidden-child');
+                        child.classList.remove('stpc-hidden-child');
+                        child.classList.toggle('stpc-hidden-search', !childMatches);
+                        if (childMatches) anyChildMatches = true;
+                    } else {
+                        child.classList.remove('stpc-hidden-search');
+                        child.classList.toggle('stpc-hidden-child', isCollapsed);
                     }
                 }
 
-                if (searchQuery && !headerMatches && !anyChildMatches) {
-                    header.classList.add('stpc-hidden-search');
-                }
-            });
-
-            // Add 📦 Box icon to every individual prompt row
-            for (const li of items) {
-                if (!li.classList.contains('stpc-category-header')) {
-                    const controls = li.querySelector('.prompt_manager_prompt_controls');
-                    if (controls) {
-                        const boxPromptBtn = document.createElement('span');
-                        boxPromptBtn.className = 'stpc-cat-ctrl fa-solid fa-box-archive';
-                        boxPromptBtn.title = 'Box this toggle (move to another preset)';
-                        boxPromptBtn.addEventListener('click', (e) => {
-                            e.stopPropagation();
-                            e.preventDefault();
-                            boxSinglePrompt(li);
-                        });
-                        controls.prepend(boxPromptBtn);
-                    }
-                }
+                header.classList.toggle('stpc-hidden-search', Boolean(searchQuery && !headerMatches && !anyChildMatches));
             }
 
-            // Filter ungrouped prompts when searching
-            if (searchQuery) {
-                for (const li of items) {
-                    if (!li.classList.contains('stpc-category-header') && !li.classList.contains('stpc-child-prompt')) {
-                        if (!getPromptName(li).toLowerCase().includes(searchQuery)) {
-                            li.classList.add('stpc-hidden-search');
-                        }
-                    }
+            // 2. Decorate non-header prompts (add Box icon once + handle ungrouped search)
+            for (const li of items) {
+                if (headerSet.has(li)) continue;
+
+                if (!childSet.has(li)) {
+                    li.classList.remove('stpc-category-header', 'stpc-collapsed', 'stpc-child-prompt', 'stpc-hidden-child');
+                    li.classList.toggle('stpc-hidden-search', Boolean(searchQuery && !getPromptName(li).toLowerCase().includes(searchQuery)));
+                }
+
+                const controls = li.querySelector('.prompt_manager_prompt_controls');
+                if (controls && !controls.querySelector('.stpc-prompt-box-btn')) {
+                    controls.querySelector('.stpc-cat-box-btn')?.remove();
+                    controls.querySelector('.stpc-cat-eye-btn')?.remove();
+
+                    const boxPromptBtn = document.createElement('span');
+                    boxPromptBtn.className = 'stpc-cat-ctrl stpc-prompt-box-btn fa-solid fa-box-archive';
+                    boxPromptBtn.title = 'Box this toggle';
+                    boxPromptBtn.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        boxSinglePrompt(li);
+                    });
+                    controls.prepend(boxPromptBtn);
                 }
             }
         } catch (err) {
             console.error('[ST Prompt Categories] Render error:', err);
         } finally {
             isApplying = false;
+            resumeObserver();
         }
     }
 
-    function scheduleApply(delay = 50) {
+    function scheduleApply(delay = 80) {
+        if (isDragging) return;
         clearTimeout(renderTimer);
         renderTimer = setTimeout(applyCategories, delay);
     }
 
     /* ========================================================================
-       PERSISTENT CONTAINER OBSERVER (SURVIVES PromptManager.render() WIPES)
+       PERSISTENT CONTAINER OBSERVER (PAUSED DURING DRAGS & OWN MUTATIONS)
        ======================================================================== */
+
+    function pauseObserver() {
+        if (containerObserver) {
+            containerObserver.disconnect();
+        }
+    }
+
+    function resumeObserver() {
+        const container = document.querySelector(CONTAINER_SELECTOR);
+        if (!container || !containerObserver) return;
+        containerObserver.observe(container, { childList: true, subtree: true });
+    }
 
     function attachContainerObserver() {
         const container = document.querySelector(CONTAINER_SELECTOR);
         if (!container) return false;
 
-        if (containerObserver) {
-            containerObserver.disconnect();
+        if (!containerObserver) {
+            containerObserver = new MutationObserver((mutations) => {
+                if (isApplying || isDragging) return;
+                // Only react to structural DOM changes inside the prompt list/manager
+                for (const m of mutations) {
+                    if (m.type === 'childList' && (m.addedNodes.length > 0 || m.removedNodes.length > 0)) {
+                        scheduleApply(80);
+                        return;
+                    }
+                }
+            });
         }
 
-        containerObserver = new MutationObserver(() => {
-            if (isApplying || dragContext) return;
-            scheduleApply(40);
-        });
-
-        // Observe the persistent outer container so full list rebuilds are always caught
-        containerObserver.observe(container, { childList: true, subtree: true });
+        resumeObserver();
         return true;
     }
 
