@@ -29,7 +29,7 @@
     'use strict';
 
     const MODULE_NAME = 'st_prompt_categories';
-    const VERSION = '2.2.1';
+    const VERSION = '2.3.0';
 
     const CONTAINER_SELECTOR = '#completion_prompt_manager';
     const LIST_SELECTOR = '#completion_prompt_manager_list';
@@ -400,6 +400,12 @@
                 border-color: var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14)) !important;
                 background: rgba(255, 255, 255, 0.025) !important;
             }
+            ${LIST_SELECTOR} li.stpc-category-header .drag-handle {
+                position: static !important;
+                flex: 0 0 auto !important;
+                width: auto !important;
+                margin-right: 2px !important;
+            }
             ${LIST_SELECTOR} li.stpc-category-header .completion_prompt_manager_prompt_name {
                 font-weight: 700 !important;
                 display: flex !important;
@@ -518,6 +524,16 @@
                 background: rgba(0, 0, 0, 0.35);
                 color: inherit;
                 font-size: 0.85em;
+            }
+            #stpc-edit-folder-pos {
+                flex: 0 0 auto;
+                height: 30px;
+                padding: 2px 6px;
+                border-radius: 6px;
+                border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.2));
+                background: rgba(0, 0, 0, 0.35);
+                color: inherit;
+                font-size: 0.82em;
             }
 
             /* Child Prompts (Aligned cleanly inside container without overflowing right edge) */
@@ -742,6 +758,53 @@
         scheduleApply(80);
     }
 
+    /**
+     * Moves a single prompt up (-1) or down (+1) instantly in the DOM without
+     * dragging or reloading the preset. Skips collapsed/hidden rows so every
+     * tap visibly moves the prompt by 1 step.
+     */
+    function moveSinglePrompt(listEl, li, direction) {
+        if (!listEl || !li) return;
+
+        pauseObserver();
+        try {
+            if (direction < 0) {
+                let target = li.previousElementSibling;
+                while (
+                    target &&
+                    (target.classList.contains('stpc-hidden-child') ||
+                        target.classList.contains('stpc-hidden-search'))
+                ) {
+                    target = target.previousElementSibling;
+                }
+                if (!target || target.classList.contains('completion_prompt_manager_list_head')) {
+                    return;
+                }
+                listEl.insertBefore(li, target);
+            } else {
+                let target = li.nextElementSibling;
+                if (!target) return;
+                // If stepping past a collapsed category header, jump past its hidden children
+                let after = target;
+                while (
+                    after.nextElementSibling &&
+                    (after.nextElementSibling.classList.contains('stpc-hidden-child') ||
+                        after.nextElementSibling.classList.contains('stpc-hidden-search'))
+                ) {
+                    after = after.nextElementSibling;
+                }
+                listEl.insertBefore(li, after.nextSibling);
+            }
+
+            triggerSortableUpdate(listEl, li);
+        } finally {
+            resumeObserver();
+        }
+
+        // Update indentation/badges immediately without reloading the preset
+        applyCategories();
+    }
+
     /* ========================================================================
        EDIT / NEW PROMPT POPUP: FOLDER PICKER (MOVE WITHOUT DRAGGING)
        ======================================================================== */
@@ -761,14 +824,63 @@
         return '__TOP__';
     }
 
-    async function movePromptToCategory(promptId, targetCategoryId, fallbackName = '') {
+    async function movePromptToCategory(promptId, targetCategoryId, fallbackName = '', position = 'top') {
+        if (targetCategoryId === '__KEEP__' || targetCategoryId === '__SELF_HEADER__') return false;
+
+        // Fast path: move directly in the DOM with ZERO screen blink / reload
+        const listEl = document.querySelector(LIST_SELECTOR);
+        const existingLi =
+            listEl && promptId
+                ? listEl.querySelector(`${PROMPT_SELECTOR}[data-pm-identifier="${CSS.escape(promptId)}"]`)
+                : null;
+
+        if (listEl && existingLi) {
+            pauseObserver();
+            try {
+                if (targetCategoryId === '__TOP__') {
+                    const firstPrompt = listEl.querySelector(PROMPT_SELECTOR);
+                    if (firstPrompt && firstPrompt !== existingLi) {
+                        listEl.insertBefore(existingLi, firstPrompt);
+                    }
+                } else {
+                    const { groups } = parseGroups(listEl);
+                    const targetGroup = groups.find((g) => g.id === targetCategoryId);
+                    if (!targetGroup) return false;
+
+                    if (position === 'top') {
+                        // Insert right below the category header
+                        targetGroup.header.after(existingLi);
+                    } else {
+                        // Insert at the bottom of the category
+                        const visibleChildren = targetGroup.children.filter((c) => c !== existingLi);
+                        const anchor = visibleChildren.length
+                            ? visibleChildren[visibleChildren.length - 1]
+                            : targetGroup.header;
+                        anchor.after(existingLi);
+                    }
+
+                    // Expand target folder so the moved prompt is immediately visible
+                    const collapsedMap = getCollapsedMap();
+                    collapsedMap[targetCategoryId] = false;
+                    saveSettings();
+                }
+
+                triggerSortableUpdate(listEl, existingLi);
+            } finally {
+                resumeObserver();
+            }
+
+            applyCategories();
+            return true;
+        }
+
+        // Fallback path (for newly created prompts not yet in the DOM)
         const oai = getOaiSettings();
         if (!oai || !Array.isArray(oai.prompts)) return false;
 
         const activeOrder = findActivePromptOrderArray(oai);
         let fromIdx = promptId ? activeOrder.findIndex((e) => e.identifier === promptId) : -1;
 
-        // For newly created prompts, resolve by matching the newest prompt with that name
         if (fromIdx === -1 && fallbackName) {
             const matches = oai.prompts.filter((p) => (p.name || '').trim() === fallbackName.trim());
             const latest = matches[matches.length - 1];
@@ -783,7 +895,6 @@
         }
 
         if (fromIdx === -1) return false;
-        if (targetCategoryId === '__KEEP__' || targetCategoryId === '__SELF_HEADER__') return false;
 
         const [movedEntry] = activeOrder.splice(fromIdx, 1);
 
@@ -793,8 +904,9 @@
             const catIdx = activeOrder.findIndex((e) => e.identifier === targetCategoryId);
             if (catIdx === -1) {
                 activeOrder.push(movedEntry);
+            } else if (position === 'top') {
+                activeOrder.splice(catIdx + 1, 0, movedEntry);
             } else {
-                // Find the end of the target category (right before the next category header)
                 const nameById = new Map(oai.prompts.map((p) => [p.identifier, p.name || '']));
                 let insertIdx = catIdx + 1;
                 while (insertIdx < activeOrder.length) {
@@ -803,12 +915,11 @@
                     insertIdx++;
                 }
                 activeOrder.splice(insertIdx, 0, movedEntry);
-
-                // Expand target folder so the moved prompt is immediately visible
-                const collapsedMap = getCollapsedMap();
-                collapsedMap[targetCategoryId] = false;
-                saveSettings();
             }
+
+            const collapsedMap = getCollapsedMap();
+            collapsedMap[targetCategoryId] = false;
+            saveSettings();
         }
 
         await persistAndRefreshPromptManager();
@@ -847,6 +958,10 @@
                 </label>
                 <div class="stpc-edit-folder-row">
                     <select id="stpc-edit-folder-select"></select>
+                    <select id="stpc-edit-folder-pos" title="Where inside the folder to place it">
+                        <option value="top">Top</option>
+                        <option value="bottom">Bottom</option>
+                    </select>
                     <button type="button" class="stpc-btn stpc-btn-accent" id="stpc-edit-folder-move-now" title="Move prompt to selected folder now">Move</button>
                 </div>
             `;
@@ -861,13 +976,15 @@
 
             wrap.querySelector('#stpc-edit-folder-move-now').addEventListener('click', async () => {
                 const sel = document.getElementById('stpc-edit-folder-select');
+                const posSel = document.getElementById('stpc-edit-folder-pos');
                 if (!sel || !editingPromptId) return;
                 const targetId = sel.value;
+                const position = posSel ? posSel.value : 'top';
                 if (targetId === '__KEEP__') return;
-                const ok = await movePromptToCategory(editingPromptId, targetId);
+                const ok = await movePromptToCategory(editingPromptId, targetId, '', position);
                 if (ok) {
                     const label = sel.selectedOptions?.[0]?.textContent || 'folder';
-                    notify(`Moved prompt to "${label}"`, 'success');
+                    notify(`Moved to ${position} of "${label}"`, 'success');
                 }
             });
         }
@@ -913,8 +1030,10 @@
             saveBtn.dataset.stpcSaveBound = '1';
             saveBtn.addEventListener('click', () => {
                 const sel = document.getElementById('stpc-edit-folder-select');
+                const posSel = document.getElementById('stpc-edit-folder-pos');
                 if (!sel) return;
                 const targetId = sel.value;
+                const position = posSel ? posSel.value : 'top';
                 const initialId = sel.dataset.initialFolder || '__KEEP__';
                 if (targetId === initialId || targetId === '__KEEP__') return;
 
@@ -924,10 +1043,10 @@
 
                 // Let SillyTavern finish saving the prompt first, then place it into the chosen folder
                 setTimeout(async () => {
-                    const ok = await movePromptToCategory(promptIdToMove, targetId, fallbackName);
+                    const ok = await movePromptToCategory(promptIdToMove, targetId, fallbackName, position);
                     if (ok) {
                         const label = sel.selectedOptions?.[0]?.textContent || 'folder';
-                        notify(`Moved to "${label}"`, 'success');
+                        notify(`Moved to ${position} of "${label}"`, 'success');
                     }
                 }, 160);
             });
@@ -1519,8 +1638,10 @@
                 // Inject compact header controls (Up, Down, Eye batch toggle, Box category) only once
                 const controls = header.querySelector('.prompt_manager_prompt_controls');
                 if (controls) {
-                    // Remove single-prompt box button if this row became a header
+                    // Remove single-prompt controls if this row became a header
                     controls.querySelector('.stpc-prompt-box-btn')?.remove();
+                    controls.querySelector('.stpc-prompt-up-btn')?.remove();
+                    controls.querySelector('.stpc-prompt-down-btn')?.remove();
 
                     let boxCatBtn = controls.querySelector('.stpc-cat-box-btn');
                     if (!boxCatBtn) {
@@ -1582,27 +1703,7 @@
                 // Update children visibility & search state
                 let anyChildMatches = false;
                 const headerMatches = !searchQuery || getPromptName(header).toLowerCase().includes(searchQuery);
-
-                for (const child of group.children) {
-                    childSet.add(child);
-                    child.classList.add('stpc-child-prompt');
-                    child.classList.remove('stpc-category-header', 'stpc-collapsed');
-
-                    const childMatches = !searchQuery || headerMatches || getPromptName(child).toLowerCase().includes(searchQuery);
-                    if (searchQuery) {
-                        child.classList.remove('stpc-hidden-child');
-                        child.classList.toggle('stpc-hidden-search', !childMatches);
-                        if (childMatches) anyChildMatches = true;
-                    } else {
-                        child.classList.remove('stpc-hidden-search');
-                        child.classList.toggle('stpc-hidden-child', isCollapsed);
-                    }
-                }
-
-                header.classList.toggle('stpc-hidden-search', Boolean(searchQuery && !headerMatches && !anyChildMatches));
-            }
-
-            // 2. Decorate non-header prompts (add Box icon once + handle ungrouped search)
+            // 2. Decorate non-header prompts (add Up/Down + Box icons once + handle ungrouped search)
             for (const li of items) {
                 if (headerSet.has(li)) continue;
 
@@ -1627,6 +1728,26 @@
                         boxSinglePrompt(li);
                     });
                     controls.prepend(boxPromptBtn);
+
+                    const downPromptBtn = document.createElement('span');
+                    downPromptBtn.className = 'stpc-cat-ctrl stpc-prompt-down-btn fa-solid fa-arrow-down';
+                    downPromptBtn.title = 'Move prompt down';
+                    downPromptBtn.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        moveSinglePrompt(listEl, li, 1);
+                    });
+                    controls.prepend(downPromptBtn);
+
+                    const upPromptBtn = document.createElement('span');
+                    upPromptBtn.className = 'stpc-cat-ctrl stpc-prompt-up-btn fa-solid fa-arrow-up';
+                    upPromptBtn.title = 'Move prompt up';
+                    upPromptBtn.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        moveSinglePrompt(listEl, li, -1);
+                    });
+                    controls.prepend(upPromptBtn);
                 }
             }
         } catch (err) {
