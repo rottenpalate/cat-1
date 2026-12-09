@@ -29,7 +29,7 @@
     'use strict';
 
     const MODULE_NAME = 'st_prompt_categories';
-    const VERSION = '2.2.0';
+    const VERSION = '2.2.1';
 
     const CONTAINER_SELECTOR = '#completion_prompt_manager';
     const LIST_SELECTOR = '#completion_prompt_manager_list';
@@ -425,6 +425,35 @@
             }
 
             /* Chevron & Count Badge */
+            .stpc-chevron {
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                width: 18px;
+                height: 18px;
+                border-radius: 4px;
+                background: rgba(255, 255, 255, 0.08);
+                cursor: pointer;
+                font-size: 0.72em;
+                transition: transform 0.14s ease, background 0.14s ease;
+                flex-shrink: 0;
+            }
+            .stpc-category-header:not(.stpc-collapsed) .stpc-chevron {
+                transform: rotate(90deg);
+                background: rgba(167, 139, 250, 0.28);
+            }
+            .stpc-count-badge {
+                display: inline-flex;
+                align-items: center;
+                padding: 0 5px;
+                border-radius: 99px;
+                font-size: 0.7em;
+                font-weight: 600;
+                background: rgba(255, 255, 255, 0.09);
+                opacity: 0.85;
+                flex-shrink: 0;
+            }
+
             /* Compact Inline Controls (Zero overflow on mobile) */
             .stpc-cat-ctrl {
                 display: inline-flex !important;
@@ -1459,6 +1488,34 @@
                             e.stopPropagation();
                             e.preventDefault();
                             toggleCategoryCollapse(getPromptId(header));
+                        });
+                        nameContainer.prepend(chevron);
+                    }
+                    chevron.title = isCollapsed ? 'Expand category' : 'Collapse category';
+
+                    const nameLink = nameContainer.querySelector('a.prompt-manager-inspect-action');
+                    if (nameLink && nameLink.dataset.stpcClickBound !== '1') {
+                        nameLink.dataset.stpcClickBound = '1';
+                        nameLink.addEventListener('click', (e) => {
+                            e.stopPropagation();
+                            e.preventDefault();
+                            toggleCategoryCollapse(getPromptId(header));
+                        });
+                    }
+
+                    let badge = nameContainer.querySelector('.stpc-count-badge');
+                    if (!badge) {
+                        badge = document.createElement('span');
+                        badge.className = 'stpc-count-badge';
+                        nameContainer.appendChild(badge);
+                    }
+                    const badgeText = `${activeCount}/${totalCount}`;
+                    if (badge.textContent !== badgeText) {
+                        badge.textContent = badgeText;
+                    }
+                    badge.title = `${activeCount} enabled out of ${totalCount} prompts`;
+                }
+
                 // Inject compact header controls (Up, Down, Eye batch toggle, Box category) only once
                 const controls = header.querySelector('.prompt_manager_prompt_controls');
                 if (controls) {
